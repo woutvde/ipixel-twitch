@@ -38,8 +38,8 @@ class CooldownTracker:
             return True
         key = (reward_id, username.lower())
         now = time.monotonic()
-        last = self._last_triggered.get(key, 0.0)
-        if now - last < cooldown_seconds:
+        last = self._last_triggered.get(key)
+        if last is not None and now - last < cooldown_seconds:
             remaining = cooldown_seconds - (now - last)
             logger.debug(
                 "Cooldown active for %s on %s (%.1fs remaining)",
