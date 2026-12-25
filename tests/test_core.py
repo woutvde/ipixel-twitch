@@ -2,15 +2,13 @@
 
 import asyncio
 
-import pytest
-
 from ipixel_twitch.config.models import (
     ActionConfig,
     ActionType,
     AppConfig,
     RewardMapping,
 )
-from ipixel_twitch.core.queue import ActionQueue, QueuedAction
+from ipixel_twitch.core.queue import ActionQueue
 from ipixel_twitch.core.router import (
     ActionRouter,
     CooldownTracker,

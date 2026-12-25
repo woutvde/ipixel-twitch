@@ -108,13 +108,6 @@ class TestActionExecutor:
         action = MagicMock()
         action.type = MagicMock()
         action.type.value = "nonexistent_action"
-        action.type not in {  # not an effect action
-            ActionType.EFFECT_RAINBOW,
-            ActionType.EFFECT_FLASH,
-            ActionType.EFFECT_FIREWORK,
-            ActionType.EFFECT_HEART,
-            ActionType.EFFECT_SCROLL_TEXT,
-        }
         action.params = {}
         with pytest.raises(ValueError):
             await executor.execute(action)

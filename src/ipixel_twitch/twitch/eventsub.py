@@ -13,10 +13,12 @@ Flow:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import websockets
 from websockets.asyncio.client import ClientConnection
@@ -51,58 +53,55 @@ class TwitchTokenManager:
 
         import aiohttp
 
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                TWITCH_TOKEN_URL,
-                params={
-                    "client_id": self.config.client_id,
-                    "client_secret": self.config.client_secret,
-                    "grant_type": "client_credentials",
-                },
-            ) as resp:
-                if resp.status != 200:
-                    text = await resp.text()
-                    raise RuntimeError(f"Token request failed: {resp.status} {text}")
-                data = await resp.json()
-                self._app_token = data["access_token"]
-                self._app_token_expires = time.time() + data.get("expires_in", 3600)
-                logger.info("Obtained new app access token")
-                return self._app_token
+        async with aiohttp.ClientSession() as session, session.post(
+            TWITCH_TOKEN_URL,
+            params={
+                "client_id": self.config.client_id,
+                "client_secret": self.config.client_secret,
+                "grant_type": "client_credentials",
+            },
+        ) as resp:
+            if resp.status != 200:
+                text = await resp.text()
+                raise RuntimeError(f"Token request failed: {resp.status} {text}")
+            data = await resp.json()
+            self._app_token = data["access_token"]
+            self._app_token_expires = time.time() + data.get("expires_in", 3600)
+            logger.info("Obtained new app access token")
+            return self._app_token
 
     async def validate_token(self, token: str) -> dict[str, Any] | None:
         """Validate a user token and return its info."""
         import aiohttp
 
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
-                TWITCH_VALIDATE_URL,
-                headers={"Authorization": f"OAuth {token}"},
-            ) as resp:
-                if resp.status != 200:
-                    return None
-                return await resp.json()
+        async with aiohttp.ClientSession() as session, session.get(
+            TWITCH_VALIDATE_URL,
+            headers={"Authorization": f"OAuth {token}"},
+        ) as resp:
+            if resp.status != 200:
+                return None
+            return await resp.json()
 
     async def get_channel_id(self, channel_name: str) -> str | None:
         """Resolve a channel name to its Twitch user ID."""
         import aiohttp
 
         token = await self.get_app_token()
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
-                f"{TWITCH_API_URL}/users",
-                params={"login": channel_name},
-                headers={
-                    "Client-ID": self.config.client_id,
-                    "Authorization": f"Bearer {token}",
-                },
-            ) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.json()
-                users = data.get("data", [])
-                if users:
-                    return users[0]["id"]
+        async with aiohttp.ClientSession() as session, session.get(
+            f"{TWITCH_API_URL}/users",
+            params={"login": channel_name},
+            headers={
+                "Client-ID": self.config.client_id,
+                "Authorization": f"Bearer {token}",
+            },
+        ) as resp:
+            if resp.status != 200:
                 return None
+            data = await resp.json()
+            users = data.get("data", [])
+            if users:
+                return users[0]["id"]
+            return None
 
     async def get_channel_rewards(
         self, broadcaster_id: str
@@ -115,20 +114,19 @@ class TwitchTokenManager:
 
         if not self.config.bot_token:
             return []
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
-                f"{TWITCH_API_URL}/channel_points/custom_rewards",
-                params={"broadcaster_id": broadcaster_id},
-                headers={
-                    "Client-ID": self.config.client_id,
-                    "Authorization": f"Bearer {self.config.bot_token}",
-                },
-            ) as resp:
-                if resp.status != 200:
-                    logger.warning("Failed to list rewards: %s", resp.status)
-                    return []
-                data = await resp.json()
-                return data.get("data", [])
+        async with aiohttp.ClientSession() as session, session.get(
+            f"{TWITCH_API_URL}/channel_points/custom_rewards",
+            params={"broadcaster_id": broadcaster_id},
+            headers={
+                "Client-ID": self.config.client_id,
+                "Authorization": f"Bearer {self.config.bot_token}",
+            },
+        ) as resp:
+            if resp.status != 200:
+                logger.warning("Failed to list rewards: %s", resp.status)
+                return []
+            data = await resp.json()
+            return data.get("data", [])
 
 
 class TwitchEventSubClient:
@@ -166,10 +164,8 @@ class TwitchEventSubClient:
         self._running = False
         if self._reconnect_task:
             self._reconnect_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._reconnect_task
-            except asyncio.CancelledError:
-                pass
             self._reconnect_task = None
         if self._ws:
             await self._ws.close()
@@ -312,31 +308,30 @@ class TwitchEventSubClient:
 
         import aiohttp
 
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{TWITCH_API_URL}/eventsub/subscriptions",
-                headers={
-                    "Client-ID": self.config.client_id,
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json",
-                },
-                json=subscribe_message,
-            ) as resp:
-                if resp.status in (200, 202):
-                    data = await resp.json()
-                    sub = data.get("data", [{}])[0]
-                    logger.info(
-                        "Subscribed to channel point redemptions: %s (%s)",
-                        sub.get("id"),
-                        sub.get("status"),
-                    )
-                    self._set_status("subscribed")
-                else:
-                    text = await resp.text()
-                    logger.error(
-                        "Subscription failed: %s %s", resp.status, text
-                    )
-                    self._set_status(f"subscribe failed: {resp.status}")
+        async with aiohttp.ClientSession() as session, session.post(
+            f"{TWITCH_API_URL}/eventsub/subscriptions",
+            headers={
+                "Client-ID": self.config.client_id,
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            json=subscribe_message,
+        ) as resp:
+            if resp.status in (200, 202):
+                data = await resp.json()
+                sub = data.get("data", [{}])[0]
+                logger.info(
+                    "Subscribed to channel point redemptions: %s (%s)",
+                    sub.get("id"),
+                    sub.get("status"),
+                )
+                self._set_status("subscribed")
+            else:
+                text = await resp.text()
+                logger.error(
+                    "Subscription failed: %s %s", resp.status, text
+                )
+                self._set_status(f"subscribe failed: {resp.status}")
 
     async def _handle_redemption(self, event: dict[str, Any]) -> None:
         """Convert a raw EventSub redemption event and dispatch it."""

@@ -7,7 +7,23 @@ on:
     branches: [main]
 
 jobs:
-  lint-and-test:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lint with ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff
+          ruff check src tests
+
+  test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -21,19 +37,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
+      - name: Install package (core deps only)
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-
-      - name: Lint with ruff
-        run: |
-          pip install ruff
-          ruff check src tests
+          pip install -e . --no-deps
+          pip install pydantic aiosqlite pytest pytest-asyncio pytest-cov
 
       - name: Test with pytest
         run: |
-          pip install pytest pytest-asyncio pytest-cov
           pytest tests/ -v --cov=ipixel_twitch --cov-report=xml
 
       - name: Upload coverage
@@ -44,7 +55,7 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
-    needs: lint-and-test
+    needs: [lint, test]
 
     steps:
       - uses: actions/checkout@v4
@@ -64,9 +75,13 @@ jobs:
         run: |
           pyinstaller --noconfirm --onefile --windowed `
             --name "iPixelTwitch" `
-            --icon assets/icon.ico `
             --collect-all pypixelcolor `
             --collect-all customtkinter `
+            --collect-all pystray `
+            --hidden-import bleak `
+            --hidden-import aiohttp `
+            --hidden-import websockets `
+            --hidden-import aiosqlite `
             src/ipixel_twitch/__main__.py
 
       - name: Upload artifact

@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import queue
-import threading
-from typing import Callable
+from collections.abc import Callable
 
 import customtkinter as ctk
 
-from ..config.models import ActionType, AppConfig
+from ..config.models import AppConfig
 from ..core.engine import Engine, EngineStatus
 
 logger = logging.getLogger(__name__)
@@ -417,18 +417,12 @@ class DashboardWindow(ctk.CTk):
         config.twitch.bot_nick = get("twitch_bot_nick")
         config.panel.device_address = get("panel_address")
         config.panel.device_name = get("panel_name")
-        try:
+        with contextlib.suppress(ValueError):
             config.panel.default_brightness = int(get("panel_brightness") or "80")
-        except ValueError:
-            pass
-        try:
+        with contextlib.suppress(ValueError):
             config.global_cooldown_seconds = float(get("global_cooldown") or "2.0")
-        except ValueError:
-            pass
-        try:
+        with contextlib.suppress(ValueError):
             config.queue_max_size = int(get("queue_max_size") or "50")
-        except ValueError:
-            pass
         config.start_minimized = self.start_minimized_var.get()
         return config
 
@@ -443,7 +437,6 @@ class DashboardWindow(ctk.CTk):
 
     def _add_reward_row(self, reward: object) -> None:
         """Add a single reward mapping row to the UI."""
-        from ..config.models import RewardMapping
 
         r = reward  # type: RewardMapping
         frame = ctk.CTkFrame(self.rewards_scroll)
@@ -481,7 +474,6 @@ class DashboardWindow(ctk.CTk):
 
     def _on_reward_saved(self, reward: object) -> None:
         """Handle a saved reward mapping from the editor."""
-        from ..config.models import RewardMapping
 
         r = reward  # type: RewardMapping
         config = self.engine.config
@@ -533,11 +525,11 @@ class DashboardWindow(ctk.CTk):
         self.scan_result_label.configure(text="Scanning...")
 
         async def _scan() -> None:
-            from ..panel.controller import PanelController
             from ..config.models import PanelConfig
+            from ..panel.controller import PanelController
 
             panel = PanelController(PanelConfig())
-            devices = await panel.scan(timeout=5.0)
+            devices = await panel.scan(scan_timeout=5.0)
             if devices:
                 text = " | ".join(f"{d['name']} ({d['address']})" for d in devices)
                 self.scan_result_label.configure(text=text)

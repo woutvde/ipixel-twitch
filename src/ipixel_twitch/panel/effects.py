@@ -7,6 +7,7 @@ to create animations like rainbows, flashes, fireworks, etc.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 from typing import TYPE_CHECKING
@@ -93,7 +94,7 @@ class EffectRunner:
                 )
             else:
                 await method(**params)  # type: ignore[operator]
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.debug("Effect finished (duration reached)")
         except asyncio.CancelledError:
             logger.debug("Effect cancelled")
@@ -109,7 +110,7 @@ class EffectRunner:
     ) -> None:
         """Cycle through rainbow colors as full-panel text backgrounds."""
         info = self.panel.device_info
-        text = " " * (info.width // 4 if info else 8)  # blank-ish text
+        " " * (info.width // 4 if info else 8)  # blank-ish text
         for i in range(cycles * len(RAINBOW_COLORS)):
             color = RAINBOW_COLORS[i % len(RAINBOW_COLORS)]
             try:
@@ -162,19 +163,15 @@ class EffectRunner:
             for dx, dy in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)]:
                 x, y = cx + dx, cy + dy
                 if 0 <= x < width and 0 <= y < height:
-                    try:
+                    with contextlib.suppress(Exception):
                         await self.panel.set_pixel(x, y, color)
-                    except Exception:
-                        pass
             await asyncio.sleep(0.1)
             # Fade out
             for dx, dy in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)]:
                 x, y = cx + dx, cy + dy
                 if 0 <= x < width and 0 <= y < height:
-                    try:
+                    with contextlib.suppress(Exception):
                         await self.panel.set_pixel(x, y, "000000")
-                    except Exception:
-                        pass
             await asyncio.sleep(0.15)
 
     async def effect_heart(

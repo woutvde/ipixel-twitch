@@ -6,7 +6,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 
-from ..config.models import AppConfig, RewardMapping
+from ..config.models import AppConfig
 from .queue import ActionQueue
 
 logger = logging.getLogger(__name__)

@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
-class ActionType(str, enum.Enum):
+class ActionType(enum.StrEnum):
     """Types of actions that can be triggered on the panel."""
 
     SEND_TEXT = "send_text"
@@ -30,7 +30,7 @@ class ActionType(str, enum.Enum):
     EFFECT_SCROLL_TEXT = "effect_scroll_text"
 
 
-class TextAnimation(str, enum.Enum):
+class TextAnimation(enum.StrEnum):
     """Text animation styles matching pypixelcolor's TextAnimation."""
 
     STATIC = "static"

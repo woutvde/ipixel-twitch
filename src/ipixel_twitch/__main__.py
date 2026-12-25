@@ -58,21 +58,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # rewards command
-    rewards_parser = subparsers.add_parser(
+    subparsers.add_parser(
         "rewards", help="List Twitch channel point rewards"
     )
 
     return parser
 
 
-async def _cmd_scan(timeout: float) -> int:
+async def _cmd_scan(scan_timeout: float) -> int:
     """Scan for iPixel devices."""
-    from .panel.controller import PanelController
     from .config.models import PanelConfig
+    from .panel.controller import PanelController
 
     panel = PanelController(PanelConfig())
-    print(f"Scanning for iPixel devices ({timeout}s)...")
-    devices = await panel.scan(timeout=timeout)
+    print(f"Scanning for iPixel devices ({scan_timeout}s)...")
+    devices = await panel.scan(scan_timeout=scan_timeout)
     if devices:
         print(f"\nFound {len(devices)} device(s):")
         for d in devices:
@@ -84,7 +84,6 @@ async def _cmd_scan(timeout: float) -> int:
 
 async def _cmd_test(action: str, params: list[str]) -> int:
     """Test a panel action."""
-    from .config.models import PanelConfig
     from .config.store import ConfigStore
     from .core.engine import Engine
 
@@ -165,9 +164,9 @@ async def _run_headless(args: argparse.Namespace) -> int:
 
         await engine.start()
         print("Engine running in headless mode. Press Ctrl+C to stop.")
+        shutdown_event = asyncio.Event()
         try:
-            while True:
-                await asyncio.sleep(1.0)
+            await shutdown_event.wait()
         except asyncio.CancelledError:
             pass
         finally:

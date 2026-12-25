@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import sys
 import threading
-from typing import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -72,10 +72,8 @@ class GuiApp:
             future = asyncio.run_coroutine_threadsafe(
                 self.engine.stop(), self._loop
             )
-            try:
+            with contextlib.suppress(Exception):
                 future.result(timeout=5.0)
-            except Exception:
-                pass
 
         # Stop tray
         if self._tray:

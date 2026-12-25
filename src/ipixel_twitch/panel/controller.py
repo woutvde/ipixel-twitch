@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from pypixelcolor import AsyncClient, scan_devices
 from pypixelcolor.models import DeviceInfo, TextAnimation
@@ -62,11 +63,11 @@ class PanelController:
         logger.info("Panel status: %s", status)
         self._on_status_change(status)
 
-    async def scan(self, timeout: float = 5.0) -> list[dict[str, Any]]:
+    async def scan(self, scan_timeout: float = 5.0) -> list[dict[str, Any]]:
         """Scan for nearby iPixel Color devices."""
         self._set_status("scanning")
         try:
-            devices = await scan_devices(timeout=timeout)
+            devices = await scan_devices(timeout=scan_timeout)
             result = [
                 {"address": d.address, "name": d.name or "Unknown", "rssi": getattr(d, "rssi", 0)}
                 for d in devices

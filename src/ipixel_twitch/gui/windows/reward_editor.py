@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
-from typing import Callable
+from collections.abc import Callable
 
 import customtkinter as ctk
 
@@ -273,10 +274,8 @@ class RewardEditorDialog(ctk.CTkToplevel):
             duration_text = row["duration_entry"].get().strip()
             duration: float | None = None
             if duration_text:
-                try:
+                with contextlib.suppress(ValueError):
                     duration = float(duration_text)
-                except ValueError:
-                    pass
 
             actions.append(
                 ActionConfig(type=action_type, params=params, duration_seconds=duration)
