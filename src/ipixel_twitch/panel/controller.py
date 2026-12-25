@@ -1,0 +1,272 @@
+"""Panel controller wrapping pypixelcolor for iPixel Color LED matrix control."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any, Callable
+
+from pypixelcolor import AsyncClient, scan_devices
+from pypixelcolor.models import DeviceInfo, TextAnimation
+
+from ..config.models import PanelConfig
+
+logger = logging.getLogger(__name__)
+
+# Map our string animation names to pypixelcolor's TextAnimation enum
+_ANIMATION_MAP: dict[str, TextAnimation] = {
+    "static": TextAnimation.STATIC,
+    "scroll_left": TextAnimation.SCROLL_LEFT,
+    "scroll_right": TextAnimation.SCROLL_RIGHT,
+    "scroll_up": TextAnimation.SCROLL_UP,
+    "scroll_down": TextAnimation.SCROLL_DOWN,
+    "blink": TextAnimation.BLINK,
+    "fade": TextAnimation.FADE,
+    "snowflake": TextAnimation.SNOWFLAKE,
+    "laser": TextAnimation.LASER,
+}
+
+
+class PanelController:
+    """High-level controller for an iPixel Color LED panel.
+
+    Wraps pypixelcolor's AsyncClient with connection management,
+    auto-reconnect, and a clean action-based API.
+    """
+
+    def __init__(
+        self,
+        config: PanelConfig,
+        on_status_change: Callable[[str], None] | None = None,
+    ) -> None:
+        self.config = config
+        self._client: AsyncClient | None = None
+        self._device_info: DeviceInfo | None = None
+        self._connected = False
+        self._connect_lock = asyncio.Lock()
+        self._on_status_change = on_status_change or (lambda _: None)
+        self._reconnect_task: asyncio.Task[None] | None = None
+        self._running = False
+
+    @property
+    def connected(self) -> bool:
+        """Whether the panel is currently connected."""
+        return self._connected
+
+    @property
+    def device_info(self) -> DeviceInfo | None:
+        """Cached device info, available after connect."""
+        return self._device_info
+
+    def _set_status(self, status: str) -> None:
+        logger.info("Panel status: %s", status)
+        self._on_status_change(status)
+
+    async def scan(self, timeout: float = 5.0) -> list[dict[str, Any]]:
+        """Scan for nearby iPixel Color devices."""
+        self._set_status("scanning")
+        try:
+            devices = await scan_devices(timeout=timeout)
+            result = [
+                {"address": d.address, "name": d.name or "Unknown", "rssi": getattr(d, "rssi", 0)}
+                for d in devices
+            ]
+            self._set_status(f"found {len(result)} device(s)")
+            return result
+        except Exception as e:
+            self._set_status(f"scan error: {e}")
+            logger.exception("Device scan failed")
+            return []
+
+    async def connect(self) -> bool:
+        """Connect to the panel. Auto-scans if no address is configured."""
+        async with self._connect_lock:
+            if self._connected:
+                return True
+
+            address = self.config.device_address
+
+            if not address:
+                self._set_status("scanning for panel...")
+                devices = await scan_devices(timeout=8.0)
+                if not devices:
+                    self._set_status("no panel found")
+                    return False
+                # Filter by name if configured
+                if self.config.device_name:
+                    name_lower = self.config.device_name.lower()
+                    devices = [
+                        d for d in devices if d.name and name_lower in d.name.lower()
+                    ]
+                    if not devices:
+                        self._set_status(
+                            f"no panel matching '{self.config.device_name}'"
+                        )
+                        return False
+                address = devices[0].address
+                logger.info("Auto-selected device: %s (%s)", address, devices[0].name)
+
+            self._set_status(f"connecting to {address}...")
+            try:
+                self._client = AsyncClient(
+                    address,
+                    write_with_response=self.config.write_with_response,
+                )
+                self._device_info = await self._client.connect()
+                self._connected = True
+                self._running = True
+                info = self._device_info
+                self._set_status(
+                    f"connected: {info.width}x{info.height} panel"
+                    if info
+                    else "connected"
+                )
+                # Apply default brightness on connect
+                try:
+                    await self._client.set_brightness(self.config.default_brightness)
+                except Exception:
+                    logger.warning("Failed to set default brightness", exc_info=True)
+                return True
+            except Exception as e:
+                self._set_status(f"connection failed: {e}")
+                logger.exception("Panel connection failed")
+                self._client = None
+                self._connected = False
+                return False
+
+    async def disconnect(self) -> None:
+        """Disconnect from the panel."""
+        self._running = False
+        if self._reconnect_task:
+            self._reconnect_task.cancel()
+            self._reconnect_task = None
+        if self._client and self._connected:
+            try:
+                await self._client.disconnect()
+            except Exception:
+                logger.warning("Error during disconnect", exc_info=True)
+        self._client = None
+        self._connected = False
+        self._device_info = None
+        self._set_status("disconnected")
+
+    async def _ensure_connected(self) -> bool:
+        """Ensure we have an active connection, reconnecting if needed."""
+        if self._connected and self._client:
+            return True
+        return await self.connect()
+
+    async def _execute(self, method_name: str, *args: Any, **kwargs: Any) -> Any:
+        """Execute a pypixelcolor client method with auto-reconnect."""
+        if not await self._ensure_connected():
+            raise ConnectionError("Panel not connected")
+        assert self._client is not None
+        method = getattr(self._client, method_name)
+        try:
+            return await method(*args, **kwargs)
+        except Exception:
+            logger.warning(
+                "Command %s failed, marking disconnected", method_name, exc_info=True
+            )
+            self._connected = False
+            raise
+
+    # --- High-level action methods ---
+
+    async def send_text(
+        self,
+        text: str,
+        *,
+        animation: str = "scroll_left",
+        speed: int = 80,
+        color: str = "ffffff",
+        bg_color: str | None = None,
+        rainbow_mode: int = 0,
+        save_slot: int = 0,
+    ) -> None:
+        """Display text on the panel."""
+        anim = _ANIMATION_MAP.get(animation.lower(), TextAnimation.SCROLL_LEFT)
+        await self._execute(
+            "send_text",
+            text,
+            animation=anim,
+            speed=speed,
+            color=color,
+            bg_color=bg_color,
+            rainbow_mode=rainbow_mode,
+            save_slot=save_slot,
+        )
+
+    async def send_username(
+        self,
+        username: str,
+        *,
+        color: str = "00ff00",
+        animation: str = "scroll_left",
+        speed: int = 80,
+    ) -> None:
+        """Display a Twitch username on the panel with a fun prefix."""
+        text = f"*** {username} ***"
+        await self.send_text(
+            text,
+            animation=animation,
+            speed=speed,
+            color=color,
+        )
+
+    async def send_image(
+        self, path: str, *, resize_method: str = "crop", save_slot: int = 0
+    ) -> None:
+        """Display an image or GIF on the panel."""
+        await self._execute(
+            "send_image", path, resize_method=resize_method, save_slot=save_slot
+        )
+
+    async def set_brightness(self, level: int) -> None:
+        """Set panel brightness (0-100)."""
+        await self._execute("set_brightness", max(0, min(100, int(level))))
+
+    async def set_power(self, on: bool) -> None:
+        """Turn the panel on or off."""
+        await self._execute("set_power", on)
+
+    async def set_fun_mode(self, enable: bool) -> None:
+        """Enable or disable fun mode."""
+        await self._execute("set_fun_mode", enable)
+
+    async def set_rhythm_mode(self, style: int = 0, **levels: int) -> None:
+        """Set rhythm mode with optional per-band levels."""
+        await self._execute("set_rhythm_mode", style=style, **levels)
+
+    async def set_clock_mode(
+        self,
+        style: int = 1,
+        show_date: bool = True,
+        format_24: bool = True,
+    ) -> None:
+        """Set clock mode."""
+        await self._execute(
+            "set_clock_mode",
+            style=style,
+            show_date=show_date,
+            format_24=format_24,
+        )
+
+    async def set_pixel(self, x: int, y: int, color: str) -> None:
+        """Set a single pixel color (hex string, e.g. 'FF0000')."""
+        await self._execute("set_pixel", x, y, color)
+
+    async def clear(self) -> None:
+        """Clear the panel."""
+        await self._execute("clear")
+
+    async def show_slot(self, number: int) -> None:
+        """Show a saved slot."""
+        await self._execute("show_slot", number)
+
+    async def get_device_info(self) -> DeviceInfo | None:
+        """Get device info from the panel (returns cached info after connect)."""
+        if not await self._ensure_connected():
+            return None
+        assert self._client is not None
+        return self._client.get_device_info()

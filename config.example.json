@@ -1,0 +1,106 @@
+{
+  "twitch": {
+    "channel_name": "your_channel",
+    "bot_token": "oauth:your_token_here",
+    "bot_nick": "your_bot_name",
+    "client_id": "your_client_id",
+    "client_secret": "your_client_secret",
+    "redirect_uri": "http://localhost:8765/callback",
+    "eventsub_transport": "websocket",
+    "webhook_port": 8765
+  },
+  "panel": {
+    "device_address": "",
+    "device_name": "LED",
+    "auto_connect": true,
+    "reconnect_interval_seconds": 5.0,
+    "default_brightness": 80,
+    "write_with_response": true
+  },
+  "rewards": [
+    {
+      "reward_id": "REPLACE_WITH_REWARD_ID_FROM_TWITCH",
+      "reward_name": "Shout Out",
+      "enabled": true,
+      "cooldown_seconds": 30.0,
+      "require_message": false,
+      "actions": [
+        {
+          "type": "send_username",
+          "params": {
+            "animation": "scroll_left",
+            "color": "00FF00",
+            "speed": 80
+          },
+          "duration_seconds": null
+        },
+        {
+          "type": "effect_rainbow",
+          "params": {
+            "cycles": 2,
+            "delay": 0.3
+          },
+          "duration_seconds": 3.0
+        }
+      ]
+    },
+    {
+      "reward_id": "REPLACE_WITH_REWARD_ID_FROM_TWITCH",
+      "reward_name": "Message on Screen",
+      "enabled": true,
+      "cooldown_seconds": 10.0,
+      "require_message": true,
+      "actions": [
+        {
+          "type": "send_message",
+          "params": {
+            "animation": "scroll_left",
+            "color": "FFFFFF",
+            "speed": 90
+          },
+          "duration_seconds": null
+        }
+      ]
+    },
+    {
+      "reward_id": "REPLACE_WITH_REWARD_ID_FROM_TWITCH",
+      "reward_name": "Party Time",
+      "enabled": true,
+      "cooldown_seconds": 60.0,
+      "require_message": false,
+      "actions": [
+        {
+          "type": "effect_scroll_text",
+          "params": {
+            "text": "PARTY!",
+            "color": "FF00FF",
+            "speed": 100,
+            "repeats": 3
+          },
+          "duration_seconds": 10.0
+        }
+      ]
+    },
+    {
+      "reward_id": "REPLACE_WITH_REWARD_ID_FROM_TWITCH",
+      "reward_name": "Firework",
+      "enabled": true,
+      "cooldown_seconds": 15.0,
+      "require_message": false,
+      "actions": [
+        {
+          "type": "effect_firework",
+          "params": {
+            "bursts": 5
+          },
+          "duration_seconds": 5.0
+        }
+      ]
+    }
+  ],
+  "global_cooldown_seconds": 2.0,
+  "queue_max_size": 50,
+  "log_level": "INFO",
+  "start_minimized": true,
+  "start_with_windows": false
+}
