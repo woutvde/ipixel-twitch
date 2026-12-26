@@ -46,6 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--timeout", type=float, default=5.0, help="Scan timeout in seconds"
     )
+    scan_parser.add_argument(
+        "--raw",
+        action="store_true",
+        help="Show ALL BLE devices (no name filter) for diagnostics",
+    )
 
     # test command
     test_parser = subparsers.add_parser("test", help="Test a panel action")
@@ -65,12 +70,29 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _cmd_scan(scan_timeout: float) -> int:
+async def _cmd_scan(scan_timeout: float, raw: bool = False) -> int:
     """Scan for iPixel devices."""
     from ipixel_twitch.config.models import PanelConfig
     from ipixel_twitch.panel.controller import PanelController
 
     panel = PanelController(PanelConfig())
+    if raw:
+        print(f"Scanning for ALL BLE devices ({scan_timeout}s)...")
+        devices = await panel.scan_raw(scan_timeout=scan_timeout)
+        if devices:
+            print(f"\nFound {len(devices)} BLE device(s):")
+            for d in devices:
+                print(f"  {d['name']}  [{d['address']}]  RSSI: {d.get('rssi', 'N/A')}")
+            print("\nIf your panel appears above but 'scan' (without --raw) finds nothing,")
+            print("its BLE name doesn't contain 'LED'. Set the device address manually")
+            print("in Settings, or set Device Name Filter to match your panel's name.")
+            return 0
+        print("No BLE devices found at all. Check:")
+        print("  1. Is Bluetooth enabled on this PC?")
+        print("  2. Is the panel powered on and in pairing mode?")
+        print("  3. Is the panel already connected to another device (phone app)?")
+        return 1
+
     print(f"Scanning for iPixel devices ({scan_timeout}s)...")
     devices = await panel.scan(scan_timeout=scan_timeout)
     if devices:
@@ -186,7 +208,7 @@ def main() -> int:
 
     # Handle subcommands
     if args.command == "scan":
-        return asyncio.run(_cmd_scan(args.timeout))
+        return asyncio.run(_cmd_scan(args.timeout, raw=args.raw))
     elif args.command == "test":
         return asyncio.run(_cmd_test(args.action, args.param))
     elif args.command == "rewards":

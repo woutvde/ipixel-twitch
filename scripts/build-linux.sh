@@ -16,13 +16,10 @@ pyinstaller --noconfirm --onefile \
     --collect-all pypixelcolor \
     --collect-all customtkinter \
     --collect-all pystray \
-    --hidden-import pypixelcolor \
-    --hidden-import customtkinter \
-    --hidden-import PIL \
-    --hidden-import bleak \
-    --hidden-import aiohttp \
-    --hidden-import websockets \
-    --hidden-import aiosqlite \
+    --collect-all bleak \
+    --collect-all aiohttp \
+    --collect-all websockets \
+    --collect-all aiosqlite \
     src/ipixel_twitch/__main__.py
 
 echo ""

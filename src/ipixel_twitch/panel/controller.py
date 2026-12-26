@@ -91,6 +91,32 @@ class PanelController:
             logger.exception("Device scan failed")
             return []
 
+    async def scan_raw(self, scan_timeout: float = 5.0) -> list[dict[str, Any]]:
+        """Scan for ALL nearby BLE devices (no name filter).
+
+        Useful for diagnostics: if the panel appears here but not in
+        scan(), its BLE name doesn't contain 'LED'.
+        """
+        self._set_status("scanning (raw, all devices)")
+        try:
+            from bleak import BleakScanner
+
+            devices = await BleakScanner.discover(timeout=scan_timeout)
+            result = [
+                {
+                    "address": d.address,
+                    "name": d.name or "(no name)",
+                    "rssi": getattr(d, "rssi", 0),
+                }
+                for d in devices
+            ]
+            self._set_status(f"found {len(result)} total BLE device(s)")
+            return result
+        except Exception as e:
+            self._set_status(f"raw scan error: {e}")
+            logger.exception("Raw device scan failed")
+            return []
+
     async def connect(self) -> bool:
         """Connect to the panel. Auto-scans if no address is configured."""
         async with self._connect_lock:
