@@ -7,7 +7,7 @@ import asyncio
 import logging
 import sys
 
-from . import __version__
+from ipixel_twitch import __version__
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _cmd_scan(scan_timeout: float) -> int:
     """Scan for iPixel devices."""
-    from .config.models import PanelConfig
-    from .panel.controller import PanelController
+    from ipixel_twitch.config.models import PanelConfig
+    from ipixel_twitch.panel.controller import PanelController
 
     panel = PanelController(PanelConfig())
     print(f"Scanning for iPixel devices ({scan_timeout}s)...")
@@ -84,8 +84,8 @@ async def _cmd_scan(scan_timeout: float) -> int:
 
 async def _cmd_test(action: str, params: list[str]) -> int:
     """Test a panel action."""
-    from .config.store import ConfigStore
-    from .core.engine import Engine
+    from ipixel_twitch.config.store import ConfigStore
+    from ipixel_twitch.core.engine import Engine
 
     # Parse params
     parsed_params: dict[str, str] = {}
@@ -100,7 +100,7 @@ async def _cmd_test(action: str, params: list[str]) -> int:
         await engine.load_config()
         engine.panel = None  # Will be created on start
 
-        from .panel.controller import PanelController
+        from ipixel_twitch.panel.controller import PanelController
 
         engine.panel = PanelController(engine.config.panel)
         connected = await engine.panel.connect()
@@ -124,8 +124,8 @@ async def _cmd_test(action: str, params: list[str]) -> int:
 
 async def _cmd_rewards() -> int:
     """List Twitch channel point rewards."""
-    from .config.store import ConfigStore
-    from .twitch.bot import TwitchBot
+    from ipixel_twitch.config.store import ConfigStore
+    from ipixel_twitch.twitch.bot import TwitchBot
 
     store = ConfigStore()
     async with store:
@@ -150,8 +150,8 @@ async def _cmd_rewards() -> int:
 
 async def _run_headless(args: argparse.Namespace) -> int:
     """Run in headless (console) mode."""
-    from .config.store import ConfigStore
-    from .core.engine import Engine
+    from ipixel_twitch.config.store import ConfigStore
+    from ipixel_twitch.core.engine import Engine
 
     store = ConfigStore(db_path=args.config_db)
     async with store:
@@ -180,7 +180,7 @@ def main() -> int:
     args = parser.parse_args()
 
     # Setup logging
-    from .utils.logging import get_default_log_path, setup_logging
+    from ipixel_twitch.utils.logging import get_default_log_path, setup_logging
 
     setup_logging(level=args.log_level, log_file=get_default_log_path())
 
@@ -200,9 +200,9 @@ def main() -> int:
             return 0
 
     # GUI mode
-    from .config.store import ConfigStore
-    from .core.engine import Engine
-    from .gui.app import GuiApp
+    from ipixel_twitch.config.store import ConfigStore
+    from ipixel_twitch.core.engine import Engine
+    from ipixel_twitch.gui.app import GuiApp
 
     store = ConfigStore(db_path=args.config_db)
 
