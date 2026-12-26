@@ -54,14 +54,7 @@ Viewers redeem channel points on your Twitch stream, and your LED panel lights u
 
 Download the latest `iPixelTwitch-Windows-vX.Y.Z.zip` from [GitHub Releases](https://github.com/woutvde/ipixel-twitch/releases), extract it, and run `iPixelTwitch.exe`.
 
-#### Option 2: PyPI (Python 3.11+)
-
-```bash
-pip install ipixel-twitch
-ipixel-twitch
-```
-
-#### Option 3: From Source
+#### Option 2: From Source
 
 ```bash
 # Clone the repo
@@ -92,7 +85,8 @@ This triggers the Release workflow which:
 - Builds the Windows executable and packages it as a zip
 - Builds the Python wheel and sdist
 - Creates a GitHub Release with all packages attached
-- Publishes to PyPI (requires `pypi` environment configured with trusted publishing)
+
+> **Note:** PyPI publishing is not yet configured. To enable it, set up [trusted publishing](https://docs.pypi.org/trusted-publishers/) on PyPI and uncomment the `publish-pypi` job in `.github/workflows/release.yml`.
 
 ### Twitch App Setup
 
