@@ -14,18 +14,30 @@ from ..config.models import PanelConfig
 
 logger = logging.getLogger(__name__)
 
-# Map our string animation names to pypixelcolor's TextAnimation enum
-_ANIMATION_MAP: dict[str, TextAnimation] = {
-    "static": TextAnimation.STATIC,
-    "scroll_left": TextAnimation.SCROLL_LEFT,
-    "scroll_right": TextAnimation.SCROLL_RIGHT,
-    "scroll_up": TextAnimation.SCROLL_UP,
-    "scroll_down": TextAnimation.SCROLL_DOWN,
-    "blink": TextAnimation.BLINK,
-    "fade": TextAnimation.FADE,
-    "snowflake": TextAnimation.SNOWFLAKE,
-    "laser": TextAnimation.LASER,
-}
+# Map our string animation names to pypixelcolor's TextAnimation enum.
+# Built dynamically with getattr fallbacks because newer animations
+# (e.g. LASER) may not exist in older pypixelcolor releases on PyPI.
+def _build_animation_map() -> dict[str, TextAnimation]:
+    candidates = [
+        "STATIC",
+        "SCROLL_LEFT",
+        "SCROLL_RIGHT",
+        "SCROLL_UP",
+        "SCROLL_DOWN",
+        "BLINK",
+        "FADE",
+        "SNOWFLAKE",
+        "LASER",
+    ]
+    result: dict[str, TextAnimation] = {}
+    for name in candidates:
+        member = getattr(TextAnimation, name, None)
+        if member is not None:
+            result[name.lower()] = member
+    return result
+
+
+_ANIMATION_MAP: dict[str, TextAnimation] = _build_animation_map()
 
 
 class PanelController:
@@ -186,7 +198,10 @@ class PanelController:
         save_slot: int = 0,
     ) -> None:
         """Display text on the panel."""
-        anim = _ANIMATION_MAP.get(animation.lower(), TextAnimation.SCROLL_LEFT)
+        default_anim = getattr(TextAnimation, "SCROLL_LEFT", None) or getattr(
+            TextAnimation, "STATIC", None
+        )
+        anim = _ANIMATION_MAP.get(animation.lower(), default_anim)
         await self._execute(
             "send_text",
             text,
