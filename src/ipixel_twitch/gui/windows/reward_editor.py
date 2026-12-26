@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 import customtkinter as ctk
 
-from ...config.models import ActionConfig, ActionType, RewardMapping
+from ipixel_twitch.config.models import ActionConfig, ActionType, RewardMapping
 
 logger = logging.getLogger(__name__)
 

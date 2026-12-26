@@ -10,8 +10,8 @@ from collections.abc import Callable
 
 import customtkinter as ctk
 
-from ..config.models import AppConfig
-from ..core.engine import Engine, EngineStatus
+from ipixel_twitch.config.models import AppConfig
+from ipixel_twitch.core.engine import Engine, EngineStatus
 
 logger = logging.getLogger(__name__)
 
@@ -467,7 +467,7 @@ class DashboardWindow(ctk.CTk):
 
     def _on_add_reward(self) -> None:
         """Open dialog to add a new reward mapping."""
-        from .windows.reward_editor import RewardEditorDialog
+        from ipixel_twitch.gui.windows.reward_editor import RewardEditorDialog
 
         dialog = RewardEditorDialog(self, on_save=self._on_reward_saved)
         dialog.focus()
@@ -503,7 +503,7 @@ class DashboardWindow(ctk.CTk):
         self._log_msg("Fetching rewards from Twitch...")
 
         async def _fetch() -> None:
-            from ..twitch.bot import TwitchBot
+            from ipixel_twitch.twitch.bot import TwitchBot
 
             config = self._collect_config_from_fields()
             bot = TwitchBot(config.twitch, on_redemption=lambda e: asyncio.sleep(0))
@@ -525,8 +525,8 @@ class DashboardWindow(ctk.CTk):
         self.scan_result_label.configure(text="Scanning...")
 
         async def _scan() -> None:
-            from ..config.models import PanelConfig
-            from ..panel.controller import PanelController
+            from ipixel_twitch.config.models import PanelConfig
+            from ipixel_twitch.panel.controller import PanelController
 
             panel = PanelController(PanelConfig())
             devices = await panel.scan(scan_timeout=5.0)

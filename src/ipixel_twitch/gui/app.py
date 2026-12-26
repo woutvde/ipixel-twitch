@@ -108,8 +108,8 @@ class GuiApp:
 
     def run(self) -> None:
         """Run the GUI application (blocking, must be called from main thread)."""
-        from .tray import TrayIcon
-        from .windows.main_window import DashboardWindow
+        from ipixel_twitch.gui.tray import TrayIcon
+        from ipixel_twitch.gui.windows.main_window import DashboardWindow
 
         # Start asyncio loop in background
         loop = self._start_async_loop()

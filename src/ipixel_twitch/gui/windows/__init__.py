@@ -1,5 +1,5 @@
-from ..tray import TrayIcon
-from .main_window import DashboardWindow
-from .reward_editor import RewardEditorDialog
+from ipixel_twitch.gui.tray import TrayIcon
+from ipixel_twitch.gui.windows.main_window import DashboardWindow
+from ipixel_twitch.gui.windows.reward_editor import RewardEditorDialog
 
 __all__ = ["DashboardWindow", "RewardEditorDialog", "TrayIcon"]
