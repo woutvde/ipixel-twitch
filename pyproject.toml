@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ipixel-twitch"
-version = "0.1.0"
+version = "0.1.1"
 authors = [
   { name="woutvde", email="woutvde@users.noreply.github.com" },
 ]
