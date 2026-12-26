@@ -147,10 +147,15 @@ class PanelController:
 
             self._set_status(f"connecting to {address}...")
             try:
-                self._client = AsyncClient(
-                    address,
-                    write_with_response=self.config.write_with_response,
-                )
+                # write_with_response was added after PyPI 0.5.0 —
+                # only pass it if the installed version supports it
+                import inspect
+
+                sig = inspect.signature(AsyncClient.__init__)
+                kwargs: dict[str, Any] = {}
+                if "write_with_response" in sig.parameters:
+                    kwargs["write_with_response"] = self.config.write_with_response
+                self._client = AsyncClient(address, **kwargs)
                 self._device_info = await self._client.connect()
                 self._connected = True
                 self._running = True

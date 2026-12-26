@@ -68,21 +68,21 @@ class TrayIcon:
         return pystray.Menu(
             pystray.MenuItem(
                 "Show Dashboard",
-                lambda: self.on_show(),
+                lambda icon, item: self.on_show(),
                 default=True,
             ),
             pystray.MenuItem(
-                lambda: "Stop" if self._running_state else "Start",
-                lambda: self.on_toggle() if self.on_toggle else None,
+                lambda icon, item: "Stop" if self._running_state else "Start",
+                lambda icon, item: self.on_toggle() if self.on_toggle else None,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                lambda: f"Panel: {self._status}",
+                lambda icon, item: f"Panel: {self._status}",
                 None,
                 enabled=False,
             ),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit", lambda: self.on_quit()),
+            pystray.MenuItem("Quit", lambda icon, item: self.on_quit()),
         )
 
     def run(self) -> None:

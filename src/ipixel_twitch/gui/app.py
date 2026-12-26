@@ -29,6 +29,22 @@ class GuiApp:
 
     def _run_async_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         """Run the asyncio event loop in a background thread."""
+        # Initialize COM as MTA (Multi-Threaded Apartment) on Windows.
+        # bleak's WinRT backend requires MTA — without this, BLE operations
+        # fail with 'Thread is configured for Windows GUI but callbacks are
+        # not working' because fresh threads default to STA on first COM call.
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                coinit_multithreaded = 0x0
+                ctypes.oledll.OleInitialize()
+                ctypes.windll.ole32.CoInitializeEx(
+                    None, coinit_multithreaded
+                )
+            except Exception:
+                logger.debug("COM MTA init failed (may already be initialized)")
+
         asyncio.set_event_loop(loop)
         self._loop = loop
         # Store loop reference on engine for cross-thread calls

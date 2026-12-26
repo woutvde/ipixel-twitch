@@ -518,7 +518,7 @@ class DashboardWindow(ctk.CTk):
             except Exception as e:
                 self._log_msg(f"Failed to fetch rewards: {e}")
 
-        asyncio.run_coroutine_threadsafe(_fetch(), self.engine._loop)  # type: ignore[attr-defined]
+        self._dispatch(_fetch())
 
     def _on_scan_panel(self) -> None:
         """Scan for BLE panel devices."""
@@ -541,14 +541,7 @@ class DashboardWindow(ctk.CTk):
             else:
                 self.scan_result_label.configure(text="No devices found")
 
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                asyncio.run_coroutine_threadsafe(_scan(), loop)
-            else:
-                asyncio.run(_scan())
-        except RuntimeError:
-            asyncio.run(_scan())
+        self._dispatch(_scan())
 
     def _on_test_action(self, action_type: str, **params: object) -> None:
         """Trigger a test action via the engine."""
@@ -557,14 +550,7 @@ class DashboardWindow(ctk.CTk):
         async def _run() -> None:
             await self.engine.trigger_test_action(action_type, **params)
 
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                asyncio.run_coroutine_threadsafe(_run(), loop)
-            else:
-                asyncio.run(_run())
-        except RuntimeError:
-            asyncio.run(_run())
+        self._dispatch(_run())
 
     def _on_test_panel_action(self, action: str) -> None:
         """Handle panel control button clicks."""
@@ -589,14 +575,7 @@ class DashboardWindow(ctk.CTk):
             await self.engine.save_config(config)
             await self.engine.start()
 
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                asyncio.run_coroutine_threadsafe(_start(), loop)
-            else:
-                asyncio.run(_start())
-        except RuntimeError:
-            asyncio.run(_start())
+        self._dispatch(_start())
 
         self.btn_start.configure(state="disabled")
         self.btn_stop.configure(state="normal")
@@ -606,14 +585,7 @@ class DashboardWindow(ctk.CTk):
         async def _stop() -> None:
             await self.engine.stop()
 
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                asyncio.run_coroutine_threadsafe(_stop(), loop)
-            else:
-                asyncio.run(_stop())
-        except RuntimeError:
-            asyncio.run(_stop())
+        self._dispatch(_stop())
 
         self.btn_start.configure(state="normal")
         self.btn_stop.configure(state="disabled")
@@ -624,14 +596,7 @@ class DashboardWindow(ctk.CTk):
             config = self._collect_config_from_fields()
             await self.engine.save_config(config)
 
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                asyncio.run_coroutine_threadsafe(_save(), loop)
-            else:
-                asyncio.run(_save())
-        except RuntimeError:
-            asyncio.run(_save())
+        self._dispatch(_save())
 
         self._log_msg("Configuration saved")
 
@@ -656,6 +621,22 @@ class DashboardWindow(ctk.CTk):
     def _log_msg(self, message: str) -> None:
         """Direct log message (from UI thread)."""
         self._log_queue.put(message)
+
+    def _dispatch(self, coro: object) -> None:
+        """Dispatch a coroutine to the engine's asyncio loop thread.
+
+        Critical: BLE operations (bleak WinRT backend) require MTA threading.
+        The GUI main thread is STA (initialized by tkinter), so running
+        bleak operations there fails with 'Thread is configured for Windows
+        GUI but callbacks are not working'. All async work must run in the
+        engine's loop thread.
+        """
+        loop = getattr(self.engine, "_loop", None)
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(coro, loop)  # type: ignore[arg-type]
+        else:
+            logger.error("Engine loop not available, cannot dispatch coroutine")
+            self._log_msg("Error: Engine not running. Click Start first.")
 
     def _poll_log_queue(self) -> None:
         """Poll the log queue and update the UI (called via after())."""
