@@ -50,6 +50,19 @@ Viewers redeem channel points on your Twitch stream, and your LED panel lights u
 
 ### Installation
 
+#### Option 1: Windows Executable (no Python required)
+
+Download the latest `iPixelTwitch-Windows-vX.Y.Z.zip` from [GitHub Releases](https://github.com/woutvde/ipixel-twitch/releases), extract it, and run `iPixelTwitch.exe`.
+
+#### Option 2: PyPI (Python 3.11+)
+
+```bash
+pip install ipixel-twitch
+ipixel-twitch
+```
+
+#### Option 3: From Source
+
 ```bash
 # Clone the repo
 git clone https://github.com/woutvde/ipixel-twitch.git
@@ -63,6 +76,23 @@ python -m venv .venv
 # Install
 pip install -e ".[dev]"
 ```
+
+### Creating a Release
+
+Releases are automated via GitHub Actions. To create a new release:
+
+```bash
+# Bump version in pyproject.toml and src/ipixel_twitch/__init__.py
+# Commit and tag
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+This triggers the Release workflow which:
+- Builds the Windows executable and packages it as a zip
+- Builds the Python wheel and sdist
+- Creates a GitHub Release with all packages attached
+- Publishes to PyPI (requires `pypi` environment configured with trusted publishing)
 
 ### Twitch App Setup
 
@@ -198,12 +228,17 @@ ipixel-twitch --config-db /path/to/config.db
 
 ## Building a Windows Executable
 
+Releases are built automatically by the [Release workflow](.github/workflows/release.yml) when you push a version tag (e.g. `v0.1.0`). See [Creating a Release](#creating-a-release) above.
+
+For local builds:
+
 ```bash
 pip install pyinstaller
 pyinstaller --noconfirm --onefile --windowed \
     --name "iPixelTwitch" \
     --collect-all pypixelcolor \
     --collect-all customtkinter \
+    --collect-all pystray \
     src/ipixel_twitch/__main__.py
 
 # Output: dist/iPixelTwitch.exe
