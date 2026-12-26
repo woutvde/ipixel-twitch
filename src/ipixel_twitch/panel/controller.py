@@ -118,7 +118,12 @@ class PanelController:
             return []
 
     async def connect(self) -> bool:
-        """Connect to the panel. Auto-scans if no address is configured."""
+        """Connect to the panel. Auto-scans if no address is configured.
+
+        Includes retry logic with exponential backoff for flaky BLE
+        connections — iPixel panels occasionally time out on first
+        attempt, especially after a previous disconnect.
+        """
         async with self._connect_lock:
             if self._connected:
                 return True
@@ -145,38 +150,54 @@ class PanelController:
                 address = devices[0].address
                 logger.info("Auto-selected device: %s (%s)", address, devices[0].name)
 
-            self._set_status(f"connecting to {address}...")
-            try:
-                # write_with_response was added after PyPI 0.5.0 —
-                # only pass it if the installed version supports it
-                import inspect
-
-                sig = inspect.signature(AsyncClient.__init__)
-                kwargs: dict[str, Any] = {}
-                if "write_with_response" in sig.parameters:
-                    kwargs["write_with_response"] = self.config.write_with_response
-                self._client = AsyncClient(address, **kwargs)
-                self._device_info = await self._client.connect()
-                self._connected = True
-                self._running = True
-                info = self._device_info
+            max_retries = 3
+            for attempt in range(1, max_retries + 1):
                 self._set_status(
-                    f"connected: {info.width}x{info.height} panel"
-                    if info
-                    else "connected"
+                    f"connecting to {address} (attempt {attempt}/{max_retries})..."
                 )
-                # Apply default brightness on connect
                 try:
-                    await self._client.set_brightness(self.config.default_brightness)
-                except Exception:
-                    logger.warning("Failed to set default brightness", exc_info=True)
-                return True
-            except Exception as e:
-                self._set_status(f"connection failed: {e}")
-                logger.exception("Panel connection failed")
-                self._client = None
-                self._connected = False
-                return False
+                    return await self._do_connect(address)
+                except Exception as e:
+                    logger.warning(
+                        "Connection attempt %d/%d failed: %s", attempt, max_retries, e
+                    )
+                    self._client = None
+                    self._connected = False
+                    if attempt < max_retries:
+                        wait = attempt * 2  # 2s, 4s, 6s...
+                        self._set_status(f"retrying in {wait}s...")
+                        await asyncio.sleep(wait)
+
+            self._set_status(f"connection failed after {max_retries} attempts")
+            return False
+
+    async def _do_connect(self, address: str) -> bool:
+        """Single connection attempt to the panel."""
+        # write_with_response was added after PyPI 0.5.0 —
+        # only pass it if the installed version supports it
+        import inspect
+
+        sig = inspect.signature(AsyncClient.__init__)
+        kwargs: dict[str, Any] = {}
+        if "write_with_response" in sig.parameters:
+            kwargs["write_with_response"] = self.config.write_with_response
+
+        self._client = AsyncClient(address, **kwargs)
+        self._device_info = await self._client.connect()
+        self._connected = True
+        self._running = True
+        info = self._device_info
+        self._set_status(
+            f"connected: {info.width}x{info.height} panel"
+            if info
+            else "connected"
+        )
+        # Apply default brightness on connect
+        try:
+            await self._client.set_brightness(self.config.default_brightness)
+        except Exception:
+            logger.warning("Failed to set default brightness", exc_info=True)
+        return True
 
     async def disconnect(self) -> None:
         """Disconnect from the panel."""
@@ -208,7 +229,13 @@ class PanelController:
         method = getattr(self._client, method_name)
         try:
             return await method(*args, **kwargs)
+        except (ValueError, TypeError):
+            # Validation/parameter errors — don't mark as disconnected,
+            # the connection is still fine
+            logger.warning("Command %s validation error", method_name, exc_info=True)
+            raise
         except Exception:
+            # Connection-level errors — mark as disconnected for auto-reconnect
             logger.warning(
                 "Command %s failed, marking disconnected", method_name, exc_info=True
             )

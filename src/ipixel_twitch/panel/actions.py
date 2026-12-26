@@ -70,7 +70,11 @@ class ActionExecutor:
         if handler is None:
             logger.error("No handler for action type: %s", action_type)
             raise ValueError(f"Unsupported action type: {action_type}")
-        await handler(username=username, message=message, **params)
+        # Extract username/message from params (they take precedence over
+        # the execute() kwargs) to avoid duplicate keyword argument errors.
+        param_username = params.pop("username", username)
+        param_message = params.pop("message", message)
+        await handler(username=param_username, message=param_message, **params)
 
     def _substitute(
         self, params: dict[str, Any], *, username: str, message: str

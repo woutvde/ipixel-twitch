@@ -135,8 +135,10 @@ class EffectRunner:
         """Flash the panel on and off."""
         for _ in range(count):
             try:
+                # Use a space instead of empty string — pypixelcolor
+                # requires text length >= 1
                 await self.panel.send_text(
-                    "", animation="static", color=color, bg_color=color
+                    " ", animation="static", color=color, bg_color=color
                 )
                 await asyncio.sleep(delay)
                 await self.panel.clear()

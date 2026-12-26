@@ -65,6 +65,9 @@ class TrayIcon:
         self._running_state = False
 
     def _build_menu(self) -> pystray.Menu:
+        # pystray calling conventions:
+        #   text callables:  called as text(item)          -> 1 arg
+        #   action callbacks: called as action(icon, item)  -> 2 args
         return pystray.Menu(
             pystray.MenuItem(
                 "Show Dashboard",
@@ -72,12 +75,12 @@ class TrayIcon:
                 default=True,
             ),
             pystray.MenuItem(
-                lambda icon, item: "Stop" if self._running_state else "Start",
+                lambda item: "Stop" if self._running_state else "Start",
                 lambda icon, item: self.on_toggle() if self.on_toggle else None,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                lambda icon, item: f"Panel: {self._status}",
+                lambda item: f"Panel: {self._status}",
                 None,
                 enabled=False,
             ),
