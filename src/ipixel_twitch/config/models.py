@@ -117,7 +117,7 @@ class AppConfig(BaseModel):
     )
     queue_max_size: int = Field(default=50, description="Max pending actions in queue")
     log_level: str = "INFO"
-    start_minimized: bool = True
+    start_minimized: bool = False
     start_with_windows: bool = False
 
     def find_reward(self, reward_id: str) -> RewardMapping | None:

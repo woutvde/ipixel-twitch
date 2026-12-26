@@ -221,7 +221,25 @@ def main() -> int:
         return 1
 
     app = GuiApp(engine)
-    app.run()
+    try:
+        app.run()
+    except Exception:
+        # In --windowed mode there's no console, so show errors visibly
+        import traceback
+
+        error_msg = traceback.format_exc()
+        logger.error("Fatal error in GUI: %s", error_msg)
+        try:
+            import tkinter.messagebox
+
+            tkinter.messagebox.showerror(
+                "iPixel Twitch - Fatal Error",
+                f"An unexpected error occurred:\n\n{error_msg}\n\n"
+                f"Check the log file for details.",
+            )
+        except Exception:
+            pass
+        return 1
     return 0
 
 

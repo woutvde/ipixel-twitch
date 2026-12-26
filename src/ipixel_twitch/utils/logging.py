@@ -25,7 +25,7 @@ def setup_logging(
     root.setLevel(log_level)
     root.handlers.clear()
 
-    if console:
+    if console and sys.stderr is not None:
         console_handler = logging.StreamHandler(sys.stderr)
         console_handler.setFormatter(formatter)
         root.addHandler(console_handler)

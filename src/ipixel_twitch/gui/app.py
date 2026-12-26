@@ -19,7 +19,7 @@ class GuiApp:
     thread-safe callbacks and queue polling.
     """
 
-    def __init__(self, engine: object, *, start_minimized: bool = True) -> None:
+    def __init__(self, engine: object, *, start_minimized: bool = False) -> None:
         self.engine = engine  # Engine
         self.start_minimized = start_minimized
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -124,6 +124,7 @@ class GuiApp:
         self.engine._on_status = combined_on_status  # type: ignore[attr-defined]
 
         # Load config first
+        config = None
         future = asyncio.run_coroutine_threadsafe(
             self.engine.load_config(), loop
         )

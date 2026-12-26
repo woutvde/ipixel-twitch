@@ -87,14 +87,17 @@ class TrayIcon:
 
     def run(self) -> None:
         """Run the tray icon (blocking). Call from a thread."""
-        self._icon = pystray.Icon(
-            "ipixel-twitch",
-            icon=_create_status_icon(self._status),
-            title="iPixel Twitch",
-            menu=self._build_menu(),
-        )
-        self._running = True
-        self._icon.run()
+        try:
+            self._icon = pystray.Icon(
+                "ipixel-twitch",
+                icon=_create_status_icon(self._status),
+                title="iPixel Twitch",
+                menu=self._build_menu(),
+            )
+            self._running = True
+            self._icon.run()
+        except Exception:
+            logger.exception("Tray icon failed to start")
 
     def start(self) -> None:
         """Start the tray icon in a background thread."""
