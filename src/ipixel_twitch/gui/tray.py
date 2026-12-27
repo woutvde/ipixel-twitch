@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable
 
 import pystray
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw
 
 logger = logging.getLogger(__name__)
 
@@ -21,18 +21,14 @@ def _create_icon_image(color: str = "#9146FF") -> Image.Image:
     dot_size = 10
     gap = 4
     offset = (size - (4 * dot_size + 3 * gap)) // 2
+    red, green, blue = ImageColor.getrgb(color)
     for row in range(4):
         for col in range(4):
             x = offset + col * (dot_size + gap)
             y = offset + row * (dot_size + gap)
-            # Rainbow-ish pattern
-            hue = (row * 4 + col) / 16.0
-            r = int(255 * max(0, 1 - abs(hue * 6 - 0)))
-            g = int(255 * max(0, 1 - abs(hue * 6 - 2)))
-            b = int(255 * max(0, 1 - abs(hue * 6 - 4)))
             draw.ellipse(
                 [x, y, x + dot_size, y + dot_size],
-                fill=(min(r + 80, 255), min(g + 80, 255), min(b + 80, 255), 255),
+                fill=(red, green, blue, 255),
             )
     return image
 

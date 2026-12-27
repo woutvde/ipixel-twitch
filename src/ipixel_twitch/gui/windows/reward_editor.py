@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import contextlib
-import logging
-import uuid
+import math
 from collections.abc import Callable
 
 import customtkinter as ctk
 
 from ipixel_twitch.config.models import ActionConfig, ActionType, RewardMapping
-
-logger = logging.getLogger(__name__)
 
 # Preset action templates for common use cases
 ACTION_PRESETS: dict[str, tuple[ActionType, dict]] = {
@@ -112,6 +108,10 @@ class RewardEditorDialog(ctk.CTkToplevel):
         ctk.CTkCheckBox(
             info_frame, text="Enabled", variable=self.var_enabled
         ).pack(anchor="w", padx=10, pady=(0, 10))
+
+        self.error_label = ctk.CTkLabel(
+            info_frame, text="", text_color="#FF6B6B", wraplength=520
+        )
 
         # --- Actions ---
         actions_frame = ctk.CTkFrame(main)
@@ -237,6 +237,15 @@ class RewardEditorDialog(ctk.CTkToplevel):
 
         for action in reward.actions:
             self._add_action_row(action.type, action.params)
+            if action.duration_seconds is not None:
+                self._action_rows[-1]["duration_entry"].insert(
+                    0, str(action.duration_seconds)
+                )
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.configure(text=message)
+        if not self.error_label.winfo_manager():
+            self.error_label.pack(fill="x", padx=10, pady=(0, 10))
 
     def _on_save(self) -> None:
         """Validate and save the reward mapping."""
@@ -246,22 +255,26 @@ class RewardEditorDialog(ctk.CTkToplevel):
         reward_id = self.entry_id.get().strip()
 
         if not reward_id:
-            # Generate a placeholder ID for manual testing
-            reward_id = str(uuid.uuid4())
-            logger.warning("No reward ID provided, generated placeholder: %s", reward_id)
+            self._show_error("Reward ID is required (the Twitch reward UUID).")
+            return
 
         try:
             cooldown = float(self.entry_cooldown.get() or "0")
         except ValueError:
-            cooldown = 0.0
+            self._show_error("Cooldown must be a non-negative number.")
+            return
+        if not math.isfinite(cooldown) or cooldown < 0:
+            self._show_error("Cooldown must be a non-negative number.")
+            return
 
         actions: list[ActionConfig] = []
-        for row in self._action_rows:
+        for index, row in enumerate(self._action_rows, start=1):
             type_str = row["type_var"].get()
             try:
                 action_type = ActionType(type_str)
             except ValueError:
-                continue
+                self._show_error(f"Action {index} has an unsupported type.")
+                return
 
             params_text = row["params_entry"].get().strip()
             params: dict = {}
@@ -269,13 +282,25 @@ class RewardEditorDialog(ctk.CTkToplevel):
                 try:
                     params = json.loads(params_text)
                 except json.JSONDecodeError:
-                    logger.warning("Invalid JSON params: %s", params_text)
+                    self._show_error(f"Action {index} params must be valid JSON.")
+                    return
+                if not isinstance(params, dict):
+                    self._show_error(f"Action {index} params must be a JSON object.")
+                    return
 
             duration_text = row["duration_entry"].get().strip()
             duration: float | None = None
             if duration_text:
-                with contextlib.suppress(ValueError):
+                try:
                     duration = float(duration_text)
+                except ValueError:
+                    self._show_error(f"Action {index} duration must be a number.")
+                    return
+                if not math.isfinite(duration) or duration < 0:
+                    self._show_error(
+                        f"Action {index} duration must be a non-negative number."
+                    )
+                    return
 
             actions.append(
                 ActionConfig(type=action_type, params=params, duration_seconds=duration)
