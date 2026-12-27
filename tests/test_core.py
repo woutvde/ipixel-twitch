@@ -2,6 +2,8 @@
 
 import asyncio
 
+import pytest
+
 from ipixel_twitch.config.models import (
     ActionConfig,
     ActionType,
@@ -63,6 +65,33 @@ class TestActionQueue:
 
         assert results == [1, 2]
 
+    async def test_callback_errors_do_not_stall_worker(self):
+        executed = asyncio.Event()
+
+        def fail_start(action):
+            raise RuntimeError("start callback")
+
+        def fail_done(action, error):
+            raise RuntimeError("done callback")
+
+        async def action():
+            executed.set()
+
+        queue = ActionQueue(
+            global_cooldown=0.0,
+            on_action_start=fail_start,
+            on_action_done=fail_done,
+        )
+        await queue.start()
+        await queue.enqueue(action)
+        try:
+            await asyncio.wait_for(executed.wait(), timeout=1.0)
+            await asyncio.wait_for(queue._queue.join(), timeout=1.0)
+        finally:
+            await queue.stop()
+
+        assert executed.is_set()
+
     async def test_priority_ordering(self):
         results = []
         queue = ActionQueue(global_cooldown=0.0)
@@ -70,10 +99,9 @@ class TestActionQueue:
         async def make_action(n):
             results.append(n)
 
-        await queue.start()
-        # Enqueue low priority first, high priority second
         await queue.enqueue(lambda: make_action("low"), priority=10)
         await queue.enqueue(lambda: make_action("high"), priority=0)
+        await queue.start()
 
         await asyncio.sleep(0.5)
         await queue.stop()
@@ -92,6 +120,32 @@ class TestActionQueue:
         await queue.enqueue(lambda: noop(), description="b")
         result = await queue.enqueue(lambda: noop(), description="c")
         assert result is False
+
+    async def test_stop_marks_drained_actions_as_done(self):
+        queue = ActionQueue(global_cooldown=0.0, max_size=2)
+        await queue.enqueue(lambda: asyncio.sleep(0))
+        await queue.enqueue(lambda: asyncio.sleep(0))
+
+        await queue.stop()
+        await asyncio.wait_for(queue._queue.join(), timeout=1.0)
+
+    async def test_update_settings_applies_cooldown_and_capacity(self):
+        queue = ActionQueue(global_cooldown=0.0, max_size=2)
+
+        queue.update_settings(global_cooldown=1.5, max_size=1)
+
+        assert queue.global_cooldown == 1.5
+        assert queue.max_size == 1
+        assert await queue.enqueue(lambda: asyncio.sleep(0)) is True
+        assert await queue.enqueue(lambda: asyncio.sleep(0)) is False
+
+    def test_invalid_settings_are_rejected(self):
+        with pytest.raises(ValueError):
+            ActionQueue(global_cooldown=-0.1)
+        with pytest.raises(ValueError):
+            ActionQueue(max_size=0)
+        with pytest.raises(ValueError):
+            ActionQueue(global_cooldown=float("nan"))
 
     async def test_rate_limiting(self):
         import time
@@ -243,3 +297,100 @@ class TestActionRouter:
         # Second redemption immediately after -> blocked by cooldown
         assert await router.handle_redemption(event) is False
         await router.queue.stop()
+
+    async def test_multiple_actions_keep_configured_order(self):
+        executed = []
+        done = asyncio.Event()
+
+        class FakeExecutor:
+            async def execute(self, action, *, username="", message=""):
+                executed.append(action.params["position"])
+                if len(executed) == 3:
+                    done.set()
+
+        config = AppConfig(
+            rewards=[
+                RewardMapping(
+                    reward_id="r1",
+                    actions=[
+                        ActionConfig(
+                            type=ActionType.SEND_TEXT, params={"position": position}
+                        )
+                        for position in ("first", "second", "third")
+                    ],
+                )
+            ]
+        )
+        queue = ActionQueue(global_cooldown=0.0)
+        router = ActionRouter(config, queue, executor_factory=FakeExecutor)
+        event = RedemptionEvent(
+            reward_id="r1", reward_name="Ordered", username="viewer1", user_id="u1"
+        )
+
+        assert await router.handle_redemption(event) is True
+        await queue.start()
+        try:
+            await asyncio.wait_for(done.wait(), timeout=1.0)
+        finally:
+            await queue.stop()
+
+        assert executed == ["first", "second", "third"]
+
+    async def test_full_queue_does_not_activate_cooldown(self):
+        config = AppConfig(
+            rewards=[
+                RewardMapping(
+                    reward_id="r1",
+                    cooldown_seconds=60.0,
+                    actions=[ActionConfig(type=ActionType.CLEAR)],
+                )
+            ]
+        )
+        queue = ActionQueue(global_cooldown=0.0, max_size=1)
+        await queue.enqueue(lambda: asyncio.sleep(0))
+        router = ActionRouter(config, queue, executor_factory=object)
+        event = RedemptionEvent(
+            reward_id="r1", reward_name="Full", username="viewer1", user_id="u1"
+        )
+
+        assert await router.handle_redemption(event) is False
+        assert router.cooldowns.check_and_update("r1", "viewer1", 60.0, user_id="u1")
+
+    async def test_empty_mapping_does_not_activate_cooldown(self):
+        config = AppConfig(
+            rewards=[
+                RewardMapping(reward_id="r1", cooldown_seconds=60.0, actions=[])
+            ]
+        )
+        router = self._make_router(config)
+        event = RedemptionEvent(
+            reward_id="r1", reward_name="Empty", username="viewer1", user_id="u1"
+        )
+
+        assert await router.handle_redemption(event) is False
+        assert router.cooldowns.check_and_update("r1", "viewer1", 60.0, user_id="u1")
+
+    async def test_cooldown_uses_stable_user_id(self):
+        config = AppConfig(
+            rewards=[
+                RewardMapping(
+                    reward_id="r1",
+                    cooldown_seconds=60.0,
+                    actions=[ActionConfig(type=ActionType.CLEAR)],
+                )
+            ]
+        )
+        router = self._make_router(config)
+        original = RedemptionEvent(
+            reward_id="r1", reward_name="Cooldown", username="oldname", user_id="u1"
+        )
+        renamed = RedemptionEvent(
+            reward_id="r1", reward_name="Cooldown", username="newname", user_id="u1"
+        )
+        other_user = RedemptionEvent(
+            reward_id="r1", reward_name="Cooldown", username="oldname", user_id="u2"
+        )
+
+        assert await router.handle_redemption(original) is True
+        assert await router.handle_redemption(renamed) is False
+        assert await router.handle_redemption(other_user) is True

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import platform
@@ -20,7 +21,9 @@ def _default_db_path() -> Path:
         base = Path.home() / "AppData" / "Local" / "ipixel-twitch"
     else:
         base = Path.home() / ".local" / "share" / "ipixel-twitch"
-    base.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if platform.system() != "Windows":
+        base.chmod(0o700)
     return base / "config.db"
 
 
@@ -37,30 +40,41 @@ class ConfigStore:
 
     async def connect(self) -> None:
         """Open the database and ensure schema exists."""
+        if self._conn is not None:
+            return
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = await aiosqlite.connect(str(self.db_path))
-        await self._conn.execute("PRAGMA journal_mode=WAL")
-        await self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS app_config (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                data TEXT NOT NULL,
-                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        conn = await aiosqlite.connect(str(self.db_path))
+        self._conn = conn
+        try:
+            if platform.system() != "Windows":
+                self.db_path.chmod(0o600)
+            await conn.execute("PRAGMA journal_mode=WAL")
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS app_config (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    data TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
             )
-            """
-        )
-        await self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS reward_mappings (
-                reward_id TEXT PRIMARY KEY,
-                reward_name TEXT NOT NULL DEFAULT '',
-                enabled INTEGER NOT NULL DEFAULT 1,
-                data TEXT NOT NULL,
-                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS reward_mappings (
+                    reward_id TEXT PRIMARY KEY,
+                    reward_name TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    data TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
             )
-            """
-        )
-        await self._conn.commit()
+            await conn.commit()
+        except BaseException:
+            self._conn = None
+            with contextlib.suppress(Exception):
+                await conn.close()
+            raise
         logger.info("Config store connected: %s", self.db_path)
 
     async def close(self) -> None:
@@ -95,35 +109,35 @@ class ConfigStore:
         """Save the full application configuration."""
         conn = self._require_conn()
         data = config.model_dump_json(indent=2)
-        await conn.execute(
-            """
-            INSERT INTO app_config (id, data, updated_at)
-            VALUES (1, ?, datetime('now'))
-            ON CONFLICT(id) DO UPDATE SET data = excluded.data,
-                                           updated_at = excluded.updated_at
-            """,
-            (data,),
-        )
-        # Also sync reward mappings table
-        for reward in config.rewards:
+        try:
             await conn.execute(
                 """
-                INSERT INTO reward_mappings (reward_id, reward_name, enabled, data, updated_at)
-                VALUES (?, ?, ?, ?, datetime('now'))
-                ON CONFLICT(reward_id) DO UPDATE SET
-                    reward_name = excluded.reward_name,
-                    enabled = excluded.enabled,
-                    data = excluded.data,
-                    updated_at = excluded.updated_at
+                INSERT INTO app_config (id, data, updated_at)
+                VALUES (1, ?, datetime('now'))
+                ON CONFLICT(id) DO UPDATE SET data = excluded.data,
+                                               updated_at = excluded.updated_at
                 """,
-                (
-                    reward.reward_id,
-                    reward.reward_name,
-                    1 if reward.enabled else 0,
-                    reward.model_dump_json(),
-                ),
+                (data,),
             )
-        await conn.commit()
+            await conn.execute("DELETE FROM reward_mappings")
+            for reward in config.rewards:
+                await conn.execute(
+                    """
+                    INSERT INTO reward_mappings (reward_id, reward_name, enabled, data, updated_at)
+                    VALUES (?, ?, ?, ?, datetime('now'))
+                    """,
+                    (
+                        reward.reward_id,
+                        reward.reward_name,
+                        1 if reward.enabled else 0,
+                        reward.model_dump_json(),
+                    ),
+                )
+            await conn.commit()
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await conn.rollback()
+            raise
         logger.debug("Config saved")
 
     async def load_reward_mappings(self) -> list[dict]:
@@ -143,9 +157,7 @@ class ConfigStore:
         return getattr(config, key, default)  # type: ignore[return-value]
 
     async def delete_reward_mapping(self, reward_id: str) -> None:
-        """Delete a reward mapping by ID."""
-        conn = self._require_conn()
-        await conn.execute(
-            "DELETE FROM reward_mappings WHERE reward_id = ?", (reward_id,)
-        )
-        await conn.commit()
+        """Delete a reward mapping from both configuration representations."""
+        config = await self.load_config()
+        config.rewards = [r for r in config.rewards if r.reward_id != reward_id]
+        await self.save_config(config)

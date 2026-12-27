@@ -89,6 +89,11 @@ class Engine:
         await self.config_store.save_config(config)
         if self.router:
             self.router.update_config(config)
+        if self.queue:
+            self.queue.update_settings(
+                global_cooldown=config.global_cooldown_seconds,
+                max_size=config.queue_max_size,
+            )
         if self.panel:
             self.panel.config = config.panel
         self._log("Config saved and reloaded")
@@ -99,7 +104,13 @@ class Engine:
             return
         self._running = True
         self.status.running = True
+        try:
+            await self._start()
+        except BaseException:
+            await self.stop()
+            raise
 
+    async def _start(self) -> None:
         await self.load_config()
 
         # Panel controller
@@ -145,9 +156,12 @@ class Engine:
         self._running = False
         self.status.running = False
 
-        for task in self._tasks:
-            task.cancel()
+        tasks = list(self._tasks)
         self._tasks.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         if self._twitch_bot:
             try:

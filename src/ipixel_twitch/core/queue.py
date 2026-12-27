@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -44,11 +45,10 @@ class ActionQueue:
         on_action_start: Callable[[QueuedAction], None] | None = None,
         on_action_done: Callable[[QueuedAction, Exception | None], None] | None = None,
     ) -> None:
+        self._validate_settings(global_cooldown, max_size)
         self.global_cooldown = global_cooldown
         self.max_size = max_size
-        self._queue: asyncio.PriorityQueue[QueuedAction] = asyncio.PriorityQueue(
-            maxsize=max_size
-        )
+        self._queue: asyncio.PriorityQueue[QueuedAction] = asyncio.PriorityQueue()
         self._worker_task: asyncio.Task[None] | None = None
         self._running = False
         self._sequence = 0
@@ -56,6 +56,19 @@ class ActionQueue:
         self._on_action_start = on_action_start or (lambda _: None)
         self._on_action_done = on_action_done or (lambda _, __: None)
         self._lock = asyncio.Lock()
+
+    @staticmethod
+    def _validate_settings(global_cooldown: float, max_size: int) -> None:
+        if not math.isfinite(global_cooldown) or global_cooldown < 0:
+            raise ValueError("global_cooldown must be a non-negative finite number")
+        if max_size <= 0:
+            raise ValueError("max_size must be greater than zero")
+
+    def update_settings(self, *, global_cooldown: float, max_size: int) -> None:
+        """Apply hot-reloaded rate-limit and capacity settings."""
+        self._validate_settings(global_cooldown, max_size)
+        self.global_cooldown = global_cooldown
+        self.max_size = max_size
 
     @property
     def running(self) -> bool:
@@ -85,6 +98,7 @@ class ActionQueue:
         while not self._queue.empty():
             try:
                 self._queue.get_nowait()
+                self._queue.task_done()
             except asyncio.QueueEmpty:
                 break
         logger.info("Action queue stopped")
@@ -102,6 +116,9 @@ class ActionQueue:
         Returns True if enqueued, False if the queue is full.
         """
         async with self._lock:
+            if self._queue.qsize() >= self.max_size:
+                logger.warning("Action queue full, dropping: %s", description)
+                return False
             self._sequence += 1
             action = QueuedAction(
                 priority=priority,
@@ -110,7 +127,6 @@ class ActionQueue:
                 description=description,
                 username=username,
             )
-        try:
             self._queue.put_nowait(action)
             logger.debug(
                 "Enqueued: %s (user=%s, prio=%d, qsize=%d)",
@@ -120,9 +136,6 @@ class ActionQueue:
                 self._queue.qsize(),
             )
             return True
-        except asyncio.QueueFull:
-            logger.warning("Action queue full, dropping: %s", description)
-            return False
 
     async def _worker(self) -> None:
         """Main worker loop: processes actions from the queue."""
@@ -142,7 +155,10 @@ class ActionQueue:
                 await asyncio.sleep(wait)
 
             self._last_action_time = time.monotonic()
-            self._on_action_start(action)
+            try:
+                self._on_action_start(action)
+            except Exception:
+                logger.exception("Action start callback failed")
 
             error: Exception | None = None
             try:
@@ -161,5 +177,8 @@ class ActionQueue:
                     e,
                 )
             finally:
-                self._on_action_done(action, error)
+                try:
+                    self._on_action_done(action, error)
+                except Exception:
+                    logger.exception("Action completion callback failed")
                 self._queue.task_done()

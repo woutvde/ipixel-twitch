@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
@@ -30,13 +31,22 @@ class CooldownTracker:
     def __init__(self) -> None:
         self._last_triggered: dict[tuple[str, str], float] = {}
 
+    @staticmethod
+    def _key(reward_id: str, username: str, user_id: str) -> tuple[str, str]:
+        return reward_id, user_id or username.lower()
+
     def check_and_update(
-        self, reward_id: str, username: str, cooldown_seconds: float
+        self,
+        reward_id: str,
+        username: str,
+        cooldown_seconds: float,
+        *,
+        user_id: str = "",
     ) -> bool:
         """Return True if the action is allowed, False if on cooldown."""
         if cooldown_seconds <= 0:
             return True
-        key = (reward_id, username.lower())
+        key = self._key(reward_id, username, user_id)
         now = time.monotonic()
         last = self._last_triggered.get(key)
         if last is not None and now - last < cooldown_seconds:
@@ -50,6 +60,10 @@ class CooldownTracker:
             return False
         self._last_triggered[key] = now
         return True
+
+    def clear(self, reward_id: str, username: str, *, user_id: str = "") -> None:
+        """Clear one viewer's cooldown after no action could be queued."""
+        self._last_triggered.pop(self._key(reward_id, username, user_id), None)
 
     def reset(self) -> None:
         """Clear all cooldowns."""
@@ -69,6 +83,7 @@ class ActionRouter:
         self.queue = queue
         self._executor_factory = executor_factory
         self.cooldowns = CooldownTracker()
+        self._redemption_lock = asyncio.Lock()
 
     def update_config(self, config: AppConfig) -> None:
         """Hot-reload configuration."""
@@ -97,40 +112,49 @@ class ActionRouter:
             )
             return False
 
-        if not self.cooldowns.check_and_update(
-            event.reward_id, event.username, mapping.cooldown_seconds
-        ):
-            logger.info(
-                "Cooldown: %s redeemed %s too quickly",
-                event.username,
-                mapping.reward_name,
-            )
-            return False
-
         if not mapping.actions:
             logger.warning("Reward %s has no actions configured", mapping.reward_name)
             return False
 
-        queued = 0
-        for i, action in enumerate(mapping.actions):
-            description = f"{mapping.reward_name}: {action.type.value}"
-
-            async def _make_coro(action=action, event=event):  # type: ignore[no-untyped-def]
-                executor = self._executor_factory()  # type: ignore[operator]
-                await executor.execute(
-                    action,
-                    username=event.username,
-                    message=event.message,
+        async with self._redemption_lock:
+            if not self.cooldowns.check_and_update(
+                event.reward_id,
+                event.username,
+                mapping.cooldown_seconds,
+                user_id=event.user_id,
+            ):
+                logger.info(
+                    "Cooldown: %s redeemed %s too quickly",
+                    event.username,
+                    mapping.reward_name,
                 )
+                return False
 
-            ok = await self.queue.enqueue(
-                _make_coro,
-                description=description,
-                username=event.username,
-                priority=10 - i,  # earlier actions in the list get higher priority
-            )
-            if ok:
-                queued += 1
+            queued = 0
+            for action in mapping.actions:
+                description = f"{mapping.reward_name}: {action.type.value}"
+
+                async def _make_coro(action=action, event=event):  # type: ignore[no-untyped-def]
+                    executor = self._executor_factory()  # type: ignore[operator]
+                    await executor.execute(
+                        action,
+                        username=event.username,
+                        message=event.message,
+                    )
+
+                ok = await self.queue.enqueue(
+                    _make_coro,
+                    description=description,
+                    username=event.username,
+                    priority=10,
+                )
+                if ok:
+                    queued += 1
+
+            if queued == 0:
+                self.cooldowns.clear(
+                    event.reward_id, event.username, user_id=event.user_id
+                )
 
         logger.info(
             "Routed redemption: %s -> %s (%d action(s) queued)",
