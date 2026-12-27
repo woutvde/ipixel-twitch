@@ -7,7 +7,6 @@ to create animations like rainbows, flashes, fireworks, etc.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import random
 from typing import TYPE_CHECKING
@@ -122,7 +121,7 @@ class EffectRunner:
                 )
             except Exception:
                 logger.warning("Rainbow frame failed", exc_info=True)
-                break
+                raise
             await asyncio.sleep(delay)
 
     async def effect_flash(
@@ -145,7 +144,7 @@ class EffectRunner:
                 await asyncio.sleep(delay)
             except Exception:
                 logger.warning("Flash frame failed", exc_info=True)
-                break
+                raise
 
     async def effect_firework(
         self,
@@ -165,15 +164,13 @@ class EffectRunner:
             for dx, dy in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)]:
                 x, y = cx + dx, cy + dy
                 if 0 <= x < width and 0 <= y < height:
-                    with contextlib.suppress(Exception):
-                        await self.panel.set_pixel(x, y, color)
+                    await self.panel.set_pixel(x, y, color)
             await asyncio.sleep(0.1)
             # Fade out
             for dx, dy in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)]:
                 x, y = cx + dx, cy + dy
                 if 0 <= x < width and 0 <= y < height:
-                    with contextlib.suppress(Exception):
-                        await self.panel.set_pixel(x, y, "000000")
+                    await self.panel.set_pixel(x, y, "000000")
             await asyncio.sleep(0.15)
 
     async def effect_heart(
@@ -193,7 +190,7 @@ class EffectRunner:
                 )
             except Exception:
                 logger.warning("Heart frame failed", exc_info=True)
-                break
+                raise
             await asyncio.sleep(delay)
 
     async def effect_scroll_text(
@@ -215,7 +212,7 @@ class EffectRunner:
                 )
             except Exception:
                 logger.warning("Scroll text failed", exc_info=True)
-                break
+                raise
             # Wait for scroll to finish (approximate)
             await asyncio.sleep(max(2.0, len(text) * 0.3))
 
@@ -240,6 +237,6 @@ class EffectRunner:
                 )
             except Exception:
                 logger.warning("Party frame failed", exc_info=True)
-                break
+                raise
             i += 1
             await asyncio.sleep(0.5)

@@ -1,5 +1,9 @@
 """Tests for config models and store."""
 
+import os
+import sqlite3
+import stat
+
 import pytest
 
 from ipixel_twitch.config.models import (
@@ -60,6 +64,20 @@ class TestConfigModels:
         with pytest.raises(ValueError):
             PanelConfig(default_brightness=150)
 
+    def test_invalid_timing_and_queue_values_are_rejected(self):
+        with pytest.raises(ValueError):
+            ActionConfig(type=ActionType.CLEAR, duration_seconds=-1)
+        with pytest.raises(ValueError):
+            RewardMapping(reward_id="r1", cooldown_seconds=-1)
+        with pytest.raises(ValueError):
+            AppConfig(global_cooldown_seconds=float("nan"))
+        with pytest.raises(ValueError):
+            AppConfig(queue_max_size=0)
+        with pytest.raises(ValueError):
+            PanelConfig(reconnect_interval_seconds=-1)
+        with pytest.raises(ValueError):
+            TwitchConfig(webhook_port=0)
+
     def test_config_serialization_roundtrip(self):
         original = AppConfig(
             twitch=TwitchConfig(channel_name="mychannel", client_id="cid"),
@@ -115,6 +133,16 @@ class TestConfigStore:
         assert isinstance(config, AppConfig)
         assert config.rewards == []
 
+    async def test_connection_is_idempotent_and_database_is_private(self, store):
+        if os.name == "nt":
+            pytest.skip("POSIX permissions are not used on Windows")
+        connection = store._conn
+
+        await store.connect()
+
+        assert store._conn is connection
+        assert stat.S_IMODE(store.db_path.stat().st_mode) == 0o600
+
     async def test_load_reward_mappings(self, store):
         config = AppConfig(
             rewards=[
@@ -134,3 +162,46 @@ class TestConfigStore:
         await store.delete_reward_mapping("r1")
         mappings = await store.load_reward_mappings()
         assert len(mappings) == 0
+        assert (await store.load_config()).rewards == []
+
+    async def test_save_removes_stale_reward_mappings(self, store):
+        await store.save_config(
+            AppConfig(
+                rewards=[
+                    RewardMapping(reward_id="r1", reward_name="Alpha"),
+                    RewardMapping(reward_id="r2", reward_name="Beta"),
+                ]
+            )
+        )
+        await store.save_config(
+            AppConfig(rewards=[RewardMapping(reward_id="r2", reward_name="Beta")])
+        )
+
+        mappings = await store.load_reward_mappings()
+        assert [mapping["reward_id"] for mapping in mappings] == ["r2"]
+        assert [r.reward_id for r in (await store.load_config()).rewards] == ["r2"]
+
+    async def test_failed_save_rolls_back_both_representations(self, store):
+        await store.save_config(
+            AppConfig(
+                twitch=TwitchConfig(channel_name="original"),
+                rewards=[RewardMapping(reward_id="stable")],
+            )
+        )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            await store.save_config(
+                AppConfig(
+                    twitch=TwitchConfig(channel_name="changed"),
+                    rewards=[
+                        RewardMapping(reward_id="duplicate"),
+                        RewardMapping(reward_id="duplicate"),
+                    ],
+                )
+            )
+
+        restored = await store.load_config()
+        assert restored.twitch.channel_name == "original"
+        assert [r.reward_id for r in restored.rewards] == ["stable"]
+        mappings = await store.load_reward_mappings()
+        assert [mapping["reward_id"] for mapping in mappings] == ["stable"]

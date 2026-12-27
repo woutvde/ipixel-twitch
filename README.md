@@ -215,10 +215,12 @@ ipixel-twitch scan             # Scan for BLE panels
 ipixel-twitch scan --timeout 10
 ipixel-twitch rewards          # List Twitch channel point rewards
 ipixel-twitch test send_text --param text="Hi" --param color=FF0000
-ipixel-twitch test effect_rainbow
+ipixel-twitch test effect_rainbow --param cycles=2 --param delay=0.3
 ipixel-twitch --log-level DEBUG
 ipixel-twitch --config-db /path/to/config.db
 ```
+
+Test command `--param` values are parsed as JSON when possible (for example, `2`, `0.3`, and `false`), with plain text used as a fallback. Quote string values that resemble JSON primitives, such as `--param '"true"'`.
 
 ## Building a Windows Executable
 

@@ -103,6 +103,26 @@ class TestActionExecutor:
         await executor.execute(action)
         mock_panel.show_slot.assert_called_once_with(3)
 
+    async def test_effect_panel_failure_propagates(self, mock_panel):
+        mock_panel.send_text.side_effect = OSError("panel disconnected")
+        executor = ActionExecutor(mock_panel)
+        action = ActionConfig(
+            type=ActionType.EFFECT_RAINBOW, params={"cycles": 1}
+        )
+
+        with pytest.raises(OSError, match="panel disconnected"):
+            await executor.execute(action)
+
+    async def test_firework_pixel_failure_propagates(self, mock_panel):
+        mock_panel.set_pixel.side_effect = OSError("panel disconnected")
+        executor = ActionExecutor(mock_panel)
+        action = ActionConfig(
+            type=ActionType.EFFECT_FIREWORK, params={"bursts": 1}
+        )
+
+        with pytest.raises(OSError, match="panel disconnected"):
+            await executor.execute(action)
+
     async def test_unknown_action_raises(self, mock_panel):
         executor = ActionExecutor(mock_panel)
         action = MagicMock()

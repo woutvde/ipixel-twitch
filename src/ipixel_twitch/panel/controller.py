@@ -132,7 +132,12 @@ class PanelController:
 
             if not address:
                 self._set_status("scanning for panel...")
-                devices = await scan_devices(timeout=8.0)
+                try:
+                    devices = await scan_devices(timeout=8.0)
+                except Exception as e:
+                    self._set_status(f"scan error: {e}")
+                    logger.warning("Panel scan failed: %s", e)
+                    return False
                 if not devices:
                     self._set_status("no panel found")
                     return False
@@ -161,8 +166,7 @@ class PanelController:
                     logger.warning(
                         "Connection attempt %d/%d failed: %s", attempt, max_retries, e
                     )
-                    self._client = None
-                    self._connected = False
+                    await self._clear_client()
                     if attempt < max_retries:
                         wait = attempt * 2  # 2s, 4s, 6s...
                         self._set_status(f"retrying in {wait}s...")
@@ -182,11 +186,16 @@ class PanelController:
         if "write_with_response" in sig.parameters:
             kwargs["write_with_response"] = self.config.write_with_response
 
-        self._client = AsyncClient(address, **kwargs)
-        self._device_info = await self._client.connect()
+        client = AsyncClient(address, **kwargs)
+        self._client = client
+        try:
+            info = await client.connect()
+        except BaseException:
+            await self._clear_client()
+            raise
+        self._device_info = info
         self._connected = True
         self._running = True
-        info = self._device_info
         self._set_status(
             f"connected: {info.width}x{info.height} panel"
             if info
@@ -194,10 +203,21 @@ class PanelController:
         )
         # Apply default brightness on connect
         try:
-            await self._client.set_brightness(self.config.default_brightness)
+            await client.set_brightness(self.config.default_brightness)
         except Exception:
             logger.warning("Failed to set default brightness", exc_info=True)
         return True
+
+    async def _clear_client(self) -> None:
+        client = self._client
+        self._client = None
+        self._connected = False
+        self._device_info = None
+        if client:
+            try:
+                await client.disconnect()
+            except Exception:
+                logger.warning("Error during disconnect", exc_info=True)
 
     async def disconnect(self) -> None:
         """Disconnect from the panel."""
@@ -205,14 +225,7 @@ class PanelController:
         if self._reconnect_task:
             self._reconnect_task.cancel()
             self._reconnect_task = None
-        if self._client and self._connected:
-            try:
-                await self._client.disconnect()
-            except Exception:
-                logger.warning("Error during disconnect", exc_info=True)
-        self._client = None
-        self._connected = False
-        self._device_info = None
+        await self._clear_client()
         self._set_status("disconnected")
 
     async def _ensure_connected(self) -> bool:
@@ -239,7 +252,7 @@ class PanelController:
             logger.warning(
                 "Command %s failed, marking disconnected", method_name, exc_info=True
             )
-            self._connected = False
+            await self._clear_client()
             raise
 
     # --- High-level action methods ---

@@ -51,6 +51,8 @@ class ActionConfig(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     duration_seconds: float | None = Field(
         default=None,
+        ge=0,
+        allow_inf_nan=False,
         description="How long the effect runs before reverting (None = persistent)",
     )
 
@@ -64,6 +66,8 @@ class RewardMapping(BaseModel):
     actions: list[ActionConfig] = Field(default_factory=list)
     cooldown_seconds: float = Field(
         default=0.0,
+        ge=0,
+        allow_inf_nan=False,
         description="Per-user cooldown between redemptions triggering actions",
     )
     require_message: bool = Field(
@@ -84,7 +88,9 @@ class PanelConfig(BaseModel):
         description="BLE device name filter for auto-scan (e.g. 'iPixel')",
     )
     auto_connect: bool = True
-    reconnect_interval_seconds: float = 5.0
+    reconnect_interval_seconds: float = Field(
+        default=5.0, ge=0, allow_inf_nan=False
+    )
     default_brightness: int = Field(default=80, ge=0, le=100)
     write_with_response: bool = True
 
@@ -102,7 +108,7 @@ class TwitchConfig(BaseModel):
         default="websocket",
         description="EventSub transport: 'websocket' or 'webhook'",
     )
-    webhook_port: int = 8765
+    webhook_port: int = Field(default=8765, ge=1, le=65535)
 
 
 class AppConfig(BaseModel):
@@ -113,9 +119,13 @@ class AppConfig(BaseModel):
     rewards: list[RewardMapping] = Field(default_factory=list)
     global_cooldown_seconds: float = Field(
         default=2.0,
+        ge=0,
+        allow_inf_nan=False,
         description="Minimum seconds between any two panel actions (rate limit)",
     )
-    queue_max_size: int = Field(default=50, description="Max pending actions in queue")
+    queue_max_size: int = Field(
+        default=50, gt=0, description="Max pending actions in queue"
+    )
     log_level: str = "INFO"
     start_minimized: bool = False
     start_with_windows: bool = False

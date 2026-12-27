@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 
@@ -59,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--param",
         action="append",
         default=[],
-        help="Action parameter as key=value (can be repeated)",
+        help="Action parameter as key=value (JSON values are parsed, can be repeated)",
     )
 
     # rewards command
@@ -104,52 +105,74 @@ async def _cmd_scan(scan_timeout: float, raw: bool = False) -> int:
     return 1
 
 
-async def _cmd_test(action: str, params: list[str]) -> int:
+def _parse_param_value(value: str) -> object:
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return value
+
+
+async def _cmd_test(
+    action: str, params: list[str], db_path: str | None = None
+) -> int:
     """Test a panel action."""
+    from ipixel_twitch.config.models import ActionConfig, ActionType
     from ipixel_twitch.config.store import ConfigStore
-    from ipixel_twitch.core.engine import Engine
 
-    # Parse params
-    parsed_params: dict[str, str] = {}
-    for p in params:
-        if "=" in p:
-            k, v = p.split("=", 1)
-            parsed_params[k] = v
+    try:
+        action_type = ActionType(action)
+    except ValueError:
+        print(f"Unknown action type: {action}")
+        return 1
 
-    store = ConfigStore()
+    parsed_params: dict[str, object] = {}
+    for param in params:
+        if "=" not in param:
+            print(f"Invalid parameter (expected key=value): {param}")
+            return 1
+        key, value = param.split("=", 1)
+        key = key.strip()
+        if not key:
+            print("Invalid parameter: key cannot be empty")
+            return 1
+        parsed_params[key] = _parse_param_value(value)
+
+    store = ConfigStore(db_path=db_path)
     async with store:
-        engine = Engine(store)
-        await engine.load_config()
-        engine.panel = None  # Will be created on start
+        config = await store.load_config()
 
         from ipixel_twitch.panel.controller import PanelController
 
-        engine.panel = PanelController(engine.config.panel)
-        connected = await engine.panel.connect()
+        panel = PanelController(config.panel)
+        connected = await panel.connect()
         if not connected:
             print("Failed to connect to panel. Run 'ipixel-twitch scan' first.")
             return 1
 
         print(f"Connected! Testing action: {action} {parsed_params}")
         try:
-            ok = await engine.trigger_test_action(action, **parsed_params)
-            if ok:
-                # Wait a moment for the action to execute
-                await asyncio.sleep(3.0)
-                print("Action triggered successfully")
-                return 0
-            print("Failed to queue action")
+            from ipixel_twitch.panel.actions import ActionExecutor
+
+            await ActionExecutor(panel).execute(
+                ActionConfig(type=action_type, params=parsed_params),
+                username="test",
+            )
+        except Exception as e:
+            print(f"Action failed: {e}")
             return 1
         finally:
-            await engine.panel.disconnect()
+            await panel.disconnect()
+
+        print("Action completed successfully")
+        return 0
 
 
-async def _cmd_rewards() -> int:
+async def _cmd_rewards(db_path: str | None = None) -> int:
     """List Twitch channel point rewards."""
     from ipixel_twitch.config.store import ConfigStore
     from ipixel_twitch.twitch.bot import TwitchBot
 
-    store = ConfigStore()
+    store = ConfigStore(db_path=db_path)
     async with store:
         config = await store.load_config()
         if not config.twitch.channel_name or not config.twitch.bot_token:
@@ -210,9 +233,9 @@ def main() -> int:
     if args.command == "scan":
         return asyncio.run(_cmd_scan(args.timeout, raw=args.raw))
     elif args.command == "test":
-        return asyncio.run(_cmd_test(args.action, args.param))
+        return asyncio.run(_cmd_test(args.action, args.param, db_path=args.config_db))
     elif args.command == "rewards":
-        return asyncio.run(_cmd_rewards())
+        return asyncio.run(_cmd_rewards(db_path=args.config_db))
 
     # GUI mode (default) or headless
     if args.headless:
@@ -227,21 +250,7 @@ def main() -> int:
     from ipixel_twitch.gui.app import GuiApp
 
     store = ConfigStore(db_path=args.config_db)
-
-    # ConfigStore needs to be connected in the async loop; we handle this
-    # by connecting lazily. For the GUI, we connect in the engine thread.
-    async def _init_store() -> None:
-        await store.connect()
-
     engine = Engine(store)
-
-    # Pre-connect the store
-    try:
-        asyncio.run(_init_store())
-    except Exception as e:
-        logger.error("Failed to initialize config store: %s", e)
-        return 1
-
     app = GuiApp(engine)
     try:
         app.run()

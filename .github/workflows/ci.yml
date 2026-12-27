@@ -41,7 +41,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e . --no-deps
-          pip install pydantic aiosqlite pytest pytest-asyncio pytest-cov
+          pip install pydantic aiosqlite pypixelcolor websockets aiohttp pytest pytest-asyncio pytest-cov
 
       - name: Test with pytest
         run: |

@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -36,6 +37,17 @@ TWITCH_API_URL = "https://api.twitch.tv/helix"
 # Reconnect backoff
 _INITIAL_BACKOFF = 1.0
 _MAX_BACKOFF = 60.0
+
+
+class _ReconnectRequestedError(Exception):
+    pass
+
+
+def _normalize_user_token(token: str) -> str:
+    stripped = token.strip()
+    if stripped.lower().startswith("oauth:"):
+        return stripped[6:].strip()
+    return stripped
 
 
 class TwitchTokenManager:
@@ -74,9 +86,12 @@ class TwitchTokenManager:
         """Validate a user token and return its info."""
         import aiohttp
 
+        normalized_token = _normalize_user_token(token)
+        if not normalized_token:
+            return None
         async with aiohttp.ClientSession() as session, session.get(
             TWITCH_VALIDATE_URL,
-            headers={"Authorization": f"OAuth {token}"},
+            headers={"Authorization": f"OAuth {normalized_token}"},
         ) as resp:
             if resp.status != 200:
                 return None
@@ -112,14 +127,15 @@ class TwitchTokenManager:
         """
         import aiohttp
 
-        if not self.config.bot_token:
+        token = _normalize_user_token(self.config.bot_token)
+        if not token:
             return []
         async with aiohttp.ClientSession() as session, session.get(
             f"{TWITCH_API_URL}/channel_points/custom_rewards",
             params={"broadcaster_id": broadcaster_id},
             headers={
                 "Client-ID": self.config.client_id,
-                "Authorization": f"Bearer {self.config.bot_token}",
+                "Authorization": f"Bearer {token}",
             },
         ) as resp:
             if resp.status != 200:
@@ -145,6 +161,8 @@ class TwitchEventSubClient:
         self.on_status = on_status or (lambda _: None)
         self._ws: ClientConnection | None = None
         self._session_id: str | None = None
+        self._subscribed_session_id: str | None = None
+        self._reconnect_url: str | None = None
         self._running = False
         self._reconnect_task: asyncio.Task[None] | None = None
         self._keepalive_timeout = 30.0
@@ -156,6 +174,8 @@ class TwitchEventSubClient:
 
     async def start(self) -> None:
         """Start the EventSub client with auto-reconnect."""
+        if self._running:
+            return
         self._running = True
         self._reconnect_task = asyncio.create_task(self._run_loop())
 
@@ -170,6 +190,9 @@ class TwitchEventSubClient:
         if self._ws:
             await self._ws.close()
             self._ws = None
+        self._session_id = None
+        self._subscribed_session_id = None
+        self._reconnect_url = None
         self._set_status("disconnected")
 
     async def _run_loop(self) -> None:
@@ -179,6 +202,8 @@ class TwitchEventSubClient:
             try:
                 await self._connect_and_listen()
                 backoff = _INITIAL_BACKOFF  # reset on clean disconnect
+            except _ReconnectRequestedError:
+                continue
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -191,41 +216,59 @@ class TwitchEventSubClient:
 
     async def _connect_and_listen(self) -> None:
         """Connect to EventSub WebSocket and process messages."""
+        url = self._reconnect_url or TWITCH_EVENTSUB_WS_URL
+        self._reconnect_url = None
         self._set_status("connecting")
 
-        # Resolve broadcaster ID
-        if not self._broadcaster_id:
-            self._broadcaster_id = await self.tokens.get_channel_id(
-                self.config.channel_name
-            )
+        try:
             if not self._broadcaster_id:
-                raise RuntimeError(
-                    f"Channel '{self.config.channel_name}' not found"
+                self._broadcaster_id = await self.tokens.get_channel_id(
+                    self.config.channel_name
                 )
-            logger.info(
-                "Resolved channel %s -> ID %s",
-                self.config.channel_name,
-                self._broadcaster_id,
-            )
+                if not self._broadcaster_id:
+                    raise RuntimeError(
+                        f"Channel '{self.config.channel_name}' not found"
+                    )
+                logger.info(
+                    "Resolved channel %s -> ID %s",
+                    self.config.channel_name,
+                    self._broadcaster_id,
+                )
 
-        async with websockets.connect(
-            TWITCH_EVENTSUB_WS_URL,
-            ping_interval=20,
-            ping_timeout=10,
-        ) as ws:
-            self._ws = ws
-            self._set_status("connected (waiting for welcome)")
+            async with websockets.connect(
+                url,
+                ping_interval=20,
+                ping_timeout=10,
+            ) as ws:
+                self._ws = ws
+                self._set_status("connected (waiting for welcome)")
+                iterator = ws.__aiter__()
 
-            async for raw_message in ws:
-                if not self._running:
-                    break
-                try:
-                    message = json.loads(raw_message)
-                except json.JSONDecodeError:
-                    logger.warning("Invalid JSON from EventSub: %s", raw_message)
-                    continue
+                while self._running:
+                    try:
+                        raw_message = await asyncio.wait_for(
+                            anext(iterator), timeout=self._keepalive_timeout
+                        )
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError as e:
+                        raise RuntimeError("EventSub keepalive timeout") from e
 
-                await self._handle_message(message, ws)
+                    try:
+                        message = json.loads(raw_message)
+                    except json.JSONDecodeError:
+                        logger.warning("Invalid JSON from EventSub: %s", raw_message)
+                        continue
+                    if not isinstance(message, dict):
+                        logger.warning("Invalid EventSub message: expected an object")
+                        continue
+
+                    await self._handle_message(message, ws)
+        finally:
+            self._ws = None
+            if self._reconnect_url is None:
+                self._session_id = None
+                self._subscribed_session_id = None
 
     async def _handle_message(
         self, message: dict[str, Any], ws: ClientConnection
@@ -236,14 +279,23 @@ class TwitchEventSubClient:
         payload = message.get("payload", {})
 
         if msg_type == "session_welcome":
-            self._session_id = payload.get("session", {}).get("id")
-            keepalive = payload.get("session", {}).get("keepalive_timeout_seconds")
-            if keepalive:
+            session = payload.get("session", {})
+            session_id = session.get("id")
+            if not session_id:
+                raise RuntimeError("EventSub welcome did not include a session ID")
+            subscription_active = self._subscribed_session_id == session_id
+            self._session_id = session_id
+            keepalive = session.get("keepalive_timeout_seconds")
+            if keepalive is not None:
                 self._keepalive_timeout = float(keepalive)
+            if not math.isfinite(self._keepalive_timeout) or self._keepalive_timeout <= 0:
+                raise RuntimeError("EventSub welcome included an invalid keepalive timeout")
             logger.info("EventSub session welcome: %s", self._session_id)
-            self._set_status("connected")
-            # Create the subscription we care about
-            await self._subscribe_channel_points(ws)
+            if subscription_active:
+                self._set_status("subscribed")
+            else:
+                self._set_status("connected")
+                await self._subscribe_channel_points(ws)
 
         elif msg_type == "session_keepalive":
             logger.debug("EventSub keepalive")
@@ -259,9 +311,12 @@ class TwitchEventSubClient:
 
         elif msg_type == "session_reconnect":
             reconnect_url = payload.get("session", {}).get("reconnect_url")
-            logger.info("EventSub requested reconnect to: %s", reconnect_url)
+            if not reconnect_url:
+                raise RuntimeError("EventSub reconnect message did not include a URL")
+            logger.info("EventSub requested reconnect")
+            self._reconnect_url = reconnect_url
             self._set_status("reconnecting (server requested)")
-            # The server will close this connection; our run loop handles reconnect
+            raise _ReconnectRequestedError()
 
         elif msg_type == "revocation":
             subscription = payload.get("subscription", {})
@@ -271,6 +326,7 @@ class TwitchEventSubClient:
                 subscription.get("status"),
             )
             self._set_status("subscription revoked")
+            raise RuntimeError("EventSub subscription revoked")
 
         else:
             logger.debug("Unhandled message type: %s", msg_type)
@@ -278,21 +334,15 @@ class TwitchEventSubClient:
     async def _subscribe_channel_points(self, ws: ClientConnection) -> None:
         """Create the channel points redemption subscription."""
         if not self._session_id or not self._broadcaster_id:
-            logger.error("Cannot subscribe: missing session_id or broadcaster_id")
-            return
+            raise RuntimeError("Cannot subscribe: missing session_id or broadcaster_id")
 
-        # Determine which token to use.
-        # Channel point redemptions require a user access token with
-        # channel:read:redemptions scope, OR an app token if the bot is
-        # an extension. For most setups, the broadcaster's user token is used.
-        token = self.config.bot_token
+        token = _normalize_user_token(self.config.bot_token)
         if not token:
-            logger.error(
-                "No bot_token configured. Channel point subscriptions require "
-                "a user access token with 'channel:read:redemptions' scope."
-            )
             self._set_status("error: missing token")
-            return
+            raise RuntimeError(
+                "Channel point subscriptions require a user access token with "
+                "'channel:read:redemptions' scope."
+            )
 
         subscribe_message = {
             "type": "channel.channel_points_custom_reward_redemption.add",
@@ -319,7 +369,11 @@ class TwitchEventSubClient:
         ) as resp:
             if resp.status in (200, 202):
                 data = await resp.json()
-                sub = data.get("data", [{}])[0]
+                subscriptions = data.get("data", [])
+                if not subscriptions:
+                    raise RuntimeError("Subscription response did not include a subscription")
+                sub = subscriptions[0]
+                self._subscribed_session_id = self._session_id
                 logger.info(
                     "Subscribed to channel point redemptions: %s (%s)",
                     sub.get("id"),
@@ -328,10 +382,8 @@ class TwitchEventSubClient:
                 self._set_status("subscribed")
             else:
                 text = await resp.text()
-                logger.error(
-                    "Subscription failed: %s %s", resp.status, text
-                )
                 self._set_status(f"subscribe failed: {resp.status}")
+                raise RuntimeError(f"Subscription failed: {resp.status} {text}")
 
     async def _handle_redemption(self, event: dict[str, Any]) -> None:
         """Convert a raw EventSub redemption event and dispatch it."""

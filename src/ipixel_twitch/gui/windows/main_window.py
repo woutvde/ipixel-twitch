@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
+import math
 import queue
 from collections.abc import Callable
+from concurrent.futures import CancelledError, Future
 
 import customtkinter as ctk
 
@@ -243,17 +244,17 @@ class DashboardWindow(ctk.CTk):
         effects_grid.pack(fill="x", padx=10, pady=5)
 
         effects = [
-            ("Rainbow", "effect_rainbow"),
-            ("Flash", "effect_flash"),
-            ("Firework", "effect_firework"),
-            ("Heart", "effect_heart"),
-            ("Party", "effect_party"),
+            ("Rainbow", "effect_rainbow", {}),
+            ("Flash", "effect_flash", {}),
+            ("Firework", "effect_firework", {}),
+            ("Heart", "effect_heart", {}),
+            ("Party", "effect_scroll_text", {"text": "PARTY!", "color": "FF00FF"}),
         ]
-        for i, (label, action) in enumerate(effects):
+        for i, (label, action, params) in enumerate(effects):
             ctk.CTkButton(
                 effects_grid,
                 text=label,
-                command=lambda a=action: self._on_test_action(a),
+                command=lambda a=action, p=params: self._on_test_action(a, **p),
                 width=100,
             ).grid(row=i // 3, column=i % 3, padx=5, pady=5)
 
@@ -402,8 +403,13 @@ class DashboardWindow(ctk.CTk):
         self.start_minimized_var.set(config.start_minimized)
         self._refresh_rewards_list()
 
+    def _sync_reward_enabled_states(self) -> None:
+        for row in self._reward_rows:
+            row["reward"].enabled = row["enabled_var"].get()
+
     def _collect_config_from_fields(self) -> AppConfig:
         """Build AppConfig from settings fields."""
+        self._sync_reward_enabled_states()
         config = self.engine.config.model_copy(deep=True)
 
         def get(key: str) -> str:
@@ -417,12 +423,29 @@ class DashboardWindow(ctk.CTk):
         config.twitch.bot_nick = get("twitch_bot_nick")
         config.panel.device_address = get("panel_address")
         config.panel.device_name = get("panel_name")
-        with contextlib.suppress(ValueError):
-            config.panel.default_brightness = int(get("panel_brightness") or "80")
-        with contextlib.suppress(ValueError):
-            config.global_cooldown_seconds = float(get("global_cooldown") or "2.0")
-        with contextlib.suppress(ValueError):
-            config.queue_max_size = int(get("queue_max_size") or "50")
+        try:
+            brightness = int(get("panel_brightness") or "80")
+        except ValueError as e:
+            raise ValueError("Default brightness must be an integer from 0 to 100.") from e
+        if not 0 <= brightness <= 100:
+            raise ValueError("Default brightness must be an integer from 0 to 100.")
+        config.panel.default_brightness = brightness
+
+        try:
+            global_cooldown = float(get("global_cooldown") or "2.0")
+        except ValueError as e:
+            raise ValueError("Global cooldown must be a non-negative number.") from e
+        if not math.isfinite(global_cooldown) or global_cooldown < 0:
+            raise ValueError("Global cooldown must be a non-negative number.")
+        config.global_cooldown_seconds = global_cooldown
+
+        try:
+            queue_max_size = int(get("queue_max_size") or "50")
+        except ValueError as e:
+            raise ValueError("Queue max size must be a positive integer.") from e
+        if queue_max_size <= 0:
+            raise ValueError("Queue max size must be a positive integer.")
+        config.queue_max_size = queue_max_size
         config.start_minimized = self.start_minimized_var.get()
         return config
 
@@ -443,8 +466,12 @@ class DashboardWindow(ctk.CTk):
         frame.pack(fill="x", padx=5, pady=3)
 
         var_enabled = ctk.BooleanVar(value=r.enabled)
-        cb = ctk.CTkCheckBox(frame, text="", variable=var_enabled, width=30)
+        cb = ctk.CTkCheckBox(frame, text="Enabled", variable=var_enabled, width=90)
         cb.pack(side="left", padx=5)
+
+        var_selected = ctk.BooleanVar(value=False)
+        select = ctk.CTkCheckBox(frame, text="Select", variable=var_selected, width=80)
+        select.pack(side="right", padx=5)
 
         info = ctk.CTkLabel(
             frame,
@@ -460,6 +487,7 @@ class DashboardWindow(ctk.CTk):
             "frame": frame,
             "reward": r,
             "enabled_var": var_enabled,
+            "selected_var": var_selected,
         }
         self._reward_rows.append(row)
 
@@ -476,6 +504,7 @@ class DashboardWindow(ctk.CTk):
         """Handle a saved reward mapping from the editor."""
 
         r = reward  # type: RewardMapping
+        self._sync_reward_enabled_states()
         config = self.engine.config
         # Replace if exists, else append
         existing = config.find_reward(r.reward_id)
@@ -486,10 +515,10 @@ class DashboardWindow(ctk.CTk):
         self._log_msg(f"Reward mapping saved: {r.reward_name or r.reward_id}")
 
     def _on_remove_reward(self) -> None:
-        """Remove the first enabled-checked reward (simple selection)."""
+        """Remove the first selected reward."""
         config = self.engine.config
         for row in list(self._reward_rows):
-            if row["enabled_var"].get():
+            if row["selected_var"].get():
                 r = row["reward"]
                 if r in config.rewards:
                     config.rewards.remove(r)
@@ -497,6 +526,8 @@ class DashboardWindow(ctk.CTk):
                 self._reward_rows.remove(row)
                 self._log_msg(f"Removed reward: {r.reward_name}")
                 break
+        else:
+            self._log_msg("Select a reward mapping to remove.")
 
     def _on_fetch_rewards(self) -> None:
         """Fetch reward list from Twitch API."""
@@ -530,16 +561,21 @@ class DashboardWindow(ctk.CTk):
 
             panel = PanelController(PanelConfig())
             devices = await panel.scan(scan_timeout=5.0)
-            if devices:
-                text = " | ".join(f"{d['name']} ({d['address']})" for d in devices)
-                self.scan_result_label.configure(text=text)
-                # Auto-fill first device address
-                entry = getattr(self, "entry_panel_address", None)
-                if entry and devices:
-                    entry.delete(0, "end")
-                    entry.insert(0, devices[0]["address"])
-            else:
-                self.scan_result_label.configure(text="No devices found")
+
+            def _apply_devices() -> None:
+                if devices:
+                    text = " | ".join(
+                        f"{d['name']} ({d['address']})" for d in devices
+                    )
+                    self.scan_result_label.configure(text=text)
+                    entry = getattr(self, "entry_panel_address", None)
+                    if entry:
+                        entry.delete(0, "end")
+                        entry.insert(0, devices[0]["address"])
+                else:
+                    self.scan_result_label.configure(text="No devices found")
+
+            self.after(0, _apply_devices)
 
         self._dispatch(_scan())
 
@@ -548,7 +584,9 @@ class DashboardWindow(ctk.CTk):
         self._log_msg(f"Test: {action_type} {params}")
 
         async def _run() -> None:
-            await self.engine.trigger_test_action(action_type, **params)
+            queued = await self.engine.trigger_test_action(action_type, **params)
+            if not queued:
+                self._log_msg(f"Test action could not be queued: {action_type}")
 
         self._dispatch(_run())
 
@@ -577,9 +615,6 @@ class DashboardWindow(ctk.CTk):
 
         self._dispatch(_start())
 
-        self.btn_start.configure(state="disabled")
-        self.btn_stop.configure(state="normal")
-
     def _on_stop_click(self) -> None:
         """Stop the engine."""
         async def _stop() -> None:
@@ -587,18 +622,14 @@ class DashboardWindow(ctk.CTk):
 
         self._dispatch(_stop())
 
-        self.btn_start.configure(state="normal")
-        self.btn_stop.configure(state="disabled")
-
     def _on_save_click(self) -> None:
         """Save configuration."""
         async def _save() -> None:
             config = self._collect_config_from_fields()
             await self.engine.save_config(config)
+            self._log_msg("Configuration saved")
 
         self._dispatch(_save())
-
-        self._log_msg("Configuration saved")
 
     def _on_clear_logs(self) -> None:
         self.logs_text.configure(state="normal")
@@ -633,10 +664,32 @@ class DashboardWindow(ctk.CTk):
         """
         loop = getattr(self.engine, "_loop", None)
         if loop is not None and loop.is_running():
-            asyncio.run_coroutine_threadsafe(coro, loop)  # type: ignore[arg-type]
+            try:
+                future = asyncio.run_coroutine_threadsafe(coro, loop)  # type: ignore[arg-type]
+            except RuntimeError:
+                close = getattr(coro, "close", None)
+                if callable(close):
+                    close()
+                logger.error("Engine loop is not running, cannot dispatch coroutine")
+                self._log_msg("Error: Application event loop is not available.")
+                return
+
+            def _on_done(completed: Future[object]) -> None:
+                try:
+                    completed.result()
+                except CancelledError:
+                    pass
+                except Exception as e:
+                    logger.error("Async operation failed: %s", e, exc_info=True)
+                    self._log_msg(f"Error: {e}")
+
+            future.add_done_callback(_on_done)
         else:
+            close = getattr(coro, "close", None)
+            if callable(close):
+                close()
             logger.error("Engine loop not available, cannot dispatch coroutine")
-            self._log_msg("Error: Engine not running. Click Start first.")
+            self._log_msg("Error: Application event loop is not available.")
 
     def _poll_log_queue(self) -> None:
         """Poll the log queue and update the UI (called via after())."""
